@@ -146,7 +146,6 @@ func (c *Client) FindTool(name string) string {
 	return ""
 }
 
-// PreloadResult aggregates concurrently fetched dashboard data
 type PreloadResult struct {
 	Emulators []EmulatorInstance
 	AVDs      []AVDInfo
@@ -346,7 +345,6 @@ func (c *Client) ListSDKs(ctx context.Context) ([]SDKPackage, error) {
 	var packages []SDKPackage
 	seen := make(map[string]bool)
 
-	// 1. Scan locally installed packages in SDKPath
 	localPkgs := c.scanLocalSDKPackages()
 	for _, p := range localPkgs {
 		packages = append(packages, p)

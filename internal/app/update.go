@@ -109,7 +109,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleModalKeys(msg)
 		}
 
-		// 2. Global Navigation & Hotkeys
+		// 2. If SDK Search/Filter bar is focused, handle filter input
+		if m.sdkPane.IsFiltering {
+			switch msg.String() {
+			case "enter":
+				m.sdkPane.StopFilter(false)
+				return m, nil
+			case "esc":
+				m.sdkPane.StopFilter(true)
+				return m, nil
+			default:
+				cmd := m.sdkPane.UpdateFilter(msg)
+				return m, cmd
+			}
+		}
+
+		// 3. Global Navigation & Hotkeys
 		switch msg.String() {
 		case "q", "ctrl+c":
 			m.quitting = true
@@ -229,12 +244,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Action: Cold Boot or Create AVD
 		case "c":
-			if m.activePane == PaneEmulator {
+			switch m.activePane {
+			case PaneEmulator:
 				if avd := m.emulatorPane.SelectedAVD(); avd != nil {
 					m.statusBar.Notification = fmt.Sprintf("Cold booting %s...", avd.Name)
 					return m, m.startEmulatorCmd(avd.Name, false, true)
 				}
-			} else if m.activePane == PaneAVD {
+			case PaneAVD:
 				m.modal.OpenCreateAVD()
 				return m, nil
 			}
@@ -254,27 +270,42 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "u":
 			if m.activePane == PaneSDK {
 				if pkg := m.sdkPane.SelectedPackage(); pkg != nil {
-					m.statusBar.Notification = fmt.Sprintf("Updating %s via android.exe...", pkg.Path)
+					m.statusBar.Notification = fmt.Sprintf("Updating %s via android...", pkg.Path)
 					return m, m.updateSDKCmd(pkg.Path)
 				}
 			}
 
 		// Action: Delete / Remove
 		case "d":
-			if m.activePane == PaneAVD {
+			switch m.activePane {
+			case PaneAVD:
 				if avd := m.avdPane.SelectedAVD(); avd != nil {
 					avdName := avd.Name
 					m.modal.OpenConfirm("Delete AVD (avdmanager)", fmt.Sprintf("Are you sure you want to delete virtual device '%s'?", avdName), func() {
 					})
 					return m, nil
 				}
-			} else if m.activePane == PaneSDK {
+			case PaneSDK:
 				if pkg := m.sdkPane.SelectedPackage(); pkg != nil && pkg.Installed {
 					pkgPath := pkg.Path
 					m.modal.OpenConfirm("Remove SDK Component", fmt.Sprintf("Remove '%s' from SDK installation?", pkgPath), func() {
 					})
 					return m, nil
 				}
+			}
+
+		// Action: Filter / Search SDK Packages
+		case "/", "f":
+			if m.activePane == PaneSDK {
+				m.sdkPane.StartFilter()
+				return m, nil
+			}
+
+		// Action: Clear Search Filter
+		case "esc":
+			if m.activePane == PaneSDK && m.sdkPane.Filter != "" {
+				m.sdkPane.StopFilter(true)
+				return m, nil
 			}
 		}
 	}
@@ -340,7 +371,7 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "enter":
 			pkg := m.modal.SelectedSDKPackage()
 			if pkg != "" {
-				m.modal.OpenOutputLog("Installing "+pkg+" (android.exe)", "Starting package installation...\nRunning android.exe sdk install "+pkg, true)
+				m.modal.OpenOutputLog("Installing "+pkg+"", "Starting package installation...\nRunning android sdk install "+pkg, true)
 				return m, tea.Batch(
 					m.modal.Spinner.Tick,
 					m.installSDKCmd(pkg),
@@ -375,12 +406,13 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 
 		case "up":
-			if m.modal.FocusIndex == 1 {
+			switch m.modal.FocusIndex {
+			case 1:
 				total := len(m.modal.DeviceOptions)
 				if total > 0 {
 					m.modal.DeviceIndex = (m.modal.DeviceIndex - 1 + total) % total
 				}
-			} else if m.modal.FocusIndex == 2 {
+			case 2:
 				total := len(m.modal.ImageOptions)
 				if total > 0 {
 					m.modal.ImageIndex = (m.modal.ImageIndex - 1 + total) % total
@@ -389,12 +421,13 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 
 		case "down":
-			if m.modal.FocusIndex == 1 {
+			switch m.modal.FocusIndex {
+			case 1:
 				total := len(m.modal.DeviceOptions)
 				if total > 0 {
 					m.modal.DeviceIndex = (m.modal.DeviceIndex + 1) % total
 				}
-			} else if m.modal.FocusIndex == 2 {
+			case 2:
 				total := len(m.modal.ImageOptions)
 				if total > 0 {
 					m.modal.ImageIndex = (m.modal.ImageIndex + 1) % total
@@ -453,7 +486,8 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) executeConfirmAction() (tea.Model, tea.Cmd) {
-	if m.activePane == PaneAVD {
+	switch m.activePane {
+	case PaneAVD:
 		if avd := m.avdPane.SelectedAVD(); avd != nil {
 			name := avd.Name
 			m.modal.OpenOutputLog("Deleting AVD "+name, "Deleting device with avdmanager...", true)
@@ -462,10 +496,10 @@ func (m Model) executeConfirmAction() (tea.Model, tea.Cmd) {
 				m.deleteAVDCmd(name),
 			)
 		}
-	} else if m.activePane == PaneSDK {
+	case PaneSDK:
 		if pkg := m.sdkPane.SelectedPackage(); pkg != nil {
 			pkgPath := pkg.Path
-			m.modal.OpenOutputLog("Removing SDK "+pkgPath, "Removing component with android.exe...", true)
+			m.modal.OpenOutputLog("Removing SDK "+pkgPath, "Removing component with android...", true)
 			return m, tea.Batch(
 				m.modal.Spinner.Tick,
 				m.removeSDKCmd(pkgPath),
@@ -497,10 +531,7 @@ func (m *Model) updateActivePaneFocus() {
 func (m *Model) updatePaneDimensions() {
 	if m.isSmall {
 		// Single-pane full width and height in small screen adaptive tabbed mode
-		fullWidth := m.width - 2
-		if fullWidth < 28 {
-			fullWidth = 28
-		}
+		fullWidth := max(m.width-2, 28)
 		paneHeight := m.height - 8
 		if paneHeight < 8 {
 			paneHeight = 8

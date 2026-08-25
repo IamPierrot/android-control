@@ -91,7 +91,7 @@ func NewModalState() ModalState {
 // OpenInstallSDK sets up an interactive catalog of recommended packages & search
 func (m *ModalState) OpenInstallSDK(initialValue string) {
 	m.Type = ModalInstallSDK
-	m.Title = "📦 Install SDK Component (via android.exe)"
+	m.Title = "📦 Install SDK Component (via android cli)"
 	m.FocusIndex = 0 // 0: Categories/List, 1: Custom input
 	m.SDKCategoryIndex = 0
 	m.SDKOptionIndex = 0
@@ -285,7 +285,7 @@ func (m *ModalState) viewInstallSDK() string {
 
 	return lipgloss.JoinVertical(lipgloss.Left,
 		styles.TitleStyle.Render(m.Title),
-		styles.SubtitleStyle.Render("Select a recommended package or type a custom package to install with android.exe"),
+		styles.SubtitleStyle.Render("Select a recommended package or type a custom package to install with android cli"),
 		"",
 		tabBar,
 		"",
@@ -434,16 +434,17 @@ func (m *ModalState) viewHelp() string {
 		"Pane Navigation:",
 		"  • "+styles.KeyStyle.Render("Tab / Shift+Tab")+" : Cycle Panes (1 → 2 → 3 → 4)",
 		"  • "+styles.KeyStyle.Render("1")+" : Jump to [1] Environment & Info",
-		"  • "+styles.KeyStyle.Render("2")+" : Jump to [2] SDK Manager (android.exe)",
+		"  • "+styles.KeyStyle.Render("2")+" : Jump to [2] SDK Manager (android cli)",
 		"  • "+styles.KeyStyle.Render("3")+" : Jump to [3] Emulator Manager",
 		"  • "+styles.KeyStyle.Render("4")+" : Jump to [4] AVD Manager (avdmanager)",
 		"  • "+styles.KeyStyle.Render("↑ / ↓")+" : Navigate items (with auto lazy-loading in SDK)",
 		"  • "+styles.KeyStyle.Render("PgUp / PgDn")+" : Fast scroll",
 		"",
 		"Actions:",
+		"  • "+styles.KeyStyle.Render("/")+" or "+styles.KeyStyle.Render("f")+" : Filter / Live Search SDK Packages",
 		"  • "+styles.KeyStyle.Render("s")+" : Start Emulator / Launch AVD",
 		"  • "+styles.KeyStyle.Render("k")+" : Stop / Kill Running Emulator",
-		"  • "+styles.KeyStyle.Render("i")+" : Open Interactive SDK Installer (android.exe)",
+		"  • "+styles.KeyStyle.Render("i")+" : Open Interactive SDK Installer (android cli)",
 		"  • "+styles.KeyStyle.Render("c")+" : Open Interactive AVD Creator (avdmanager)",
 		"  • "+styles.KeyStyle.Render("d")+" : Delete AVD or Remove SDK Package",
 		"  • "+styles.KeyStyle.Render("u")+" : Update Selected SDK Package",
