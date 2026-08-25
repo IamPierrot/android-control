@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/iampierrot/androidctl/internal/android"
 	"github.com/iampierrot/androidctl/internal/ui/styles"
@@ -12,11 +14,13 @@ import (
 const initialSDKBatch = 20
 const loadMoreBatch = 15
 
-// SDKPane represents the SDK Manager quadrant with virtualized scrolling and lazy loading
+// SDKPane represents the SDK Manager quadrant with virtualized scrolling, lazy loading, and live search/filter
 type SDKPane struct {
 	Packages     []android.SDKPackage
 	Filtered     []android.SDKPackage
 	Filter       string
+	FilterInput  textinput.Model
+	IsFiltering  bool
 	Cursor       int
 	ScrollOffset int
 	LoadedLimit  int // Lazy load threshold
@@ -26,14 +30,50 @@ type SDKPane struct {
 	Height       int
 }
 
-// NewSDKPane creates a new SDKPane
+// NewSDKPane creates a new SDKPane with interactive filter input
 func NewSDKPane() SDKPane {
+	ti := textinput.New()
+	ti.Placeholder = "type package name, category or API..."
+	ti.Prompt = "🔍 "
+	ti.PromptStyle = lipgloss.NewStyle().Foreground(styles.ColorSecondary)
+	ti.TextStyle = lipgloss.NewStyle().Foreground(styles.ColorPrimary)
+	ti.CharLimit = 48
+
 	return SDKPane{
 		Cursor:       0,
 		ScrollOffset: 0,
 		LoadedLimit:  initialSDKBatch,
 		IsSyncing:    false,
+		FilterInput:  ti,
+		IsFiltering:  false,
 	}
+}
+
+// StartFilter activates interactive search input mode
+func (p *SDKPane) StartFilter() {
+	p.IsFiltering = true
+	p.FilterInput.Focus()
+	p.FilterInput.SetValue(p.Filter)
+}
+
+// StopFilter deactivates interactive search input mode
+func (p *SDKPane) StopFilter(clear bool) {
+	p.IsFiltering = false
+	p.FilterInput.Blur()
+	if clear {
+		p.Filter = ""
+		p.FilterInput.SetValue("")
+		p.ApplyFilter()
+	}
+}
+
+// UpdateFilter handles key input when typing into filter bar
+func (p *SDKPane) UpdateFilter(msg tea.Msg) tea.Cmd {
+	var cmd tea.Cmd
+	p.FilterInput, cmd = p.FilterInput.Update(msg)
+	p.Filter = p.FilterInput.Value()
+	p.ApplyFilter()
+	return cmd
 }
 
 // SetPackages updates package list and resets scroll & lazy loading
@@ -69,12 +109,13 @@ func (p *SDKPane) ApplyFilter() {
 	if strings.TrimSpace(p.Filter) == "" {
 		p.Filtered = p.Packages
 	} else {
-		query := strings.ToLower(p.Filter)
+		query := strings.ToLower(strings.TrimSpace(p.Filter))
 		var res []android.SDKPackage
 		for _, pkg := range p.Packages {
 			if strings.Contains(strings.ToLower(pkg.Path), query) ||
 				strings.Contains(strings.ToLower(pkg.Description), query) ||
-				strings.Contains(strings.ToLower(string(pkg.Category)), query) {
+				strings.Contains(strings.ToLower(string(pkg.Category)), query) ||
+				strings.Contains(strings.ToLower(pkg.Version), query) {
 				res = append(res, pkg)
 			}
 		}
@@ -90,7 +131,7 @@ func (p *SDKPane) ApplyFilter() {
 	}
 
 	if p.Cursor >= total {
-		p.Cursor = total - 1
+		p.Cursor = max(total-1, 0)
 	}
 	if p.Cursor < 0 {
 		p.Cursor = 0
@@ -168,6 +209,9 @@ func (p *SDKPane) PageUp() {
 
 func (p *SDKPane) adjustScroll() {
 	visibleRows := p.Height - 6
+	if p.IsFiltering || p.Filter != "" {
+		visibleRows -= 2
+	}
 	if visibleRows < 1 {
 		visibleRows = 1
 	}
@@ -198,7 +242,7 @@ func (p *SDKPane) SelectedPackage() *android.SDKPackage {
 	return &p.Filtered[p.Cursor]
 }
 
-// View renders SDK Manager pane with virtualized scrolling & strict width clipping
+// View renders SDK Manager pane with virtualized scrolling, live filter bar & strict width clipping
 func (p *SDKPane) View() string {
 	boxStyle := styles.InactivePane
 	if p.IsActive {
@@ -218,10 +262,7 @@ func (p *SDKPane) View() string {
 	}
 
 	totalItems := len(p.Filtered)
-	loadedToShow := p.LoadedLimit
-	if loadedToShow > totalItems {
-		loadedToShow = totalItems
-	}
+	loadedToShow := min(p.LoadedLimit, totalItems)
 
 	// Compact headers according to width
 	syncIndicator := ""
@@ -257,22 +298,41 @@ func (p *SDKPane) View() string {
 
 	var rows []string
 
+	// Render interactive Search/Filter bar if active or non-empty
+	var filterBar string
+	if p.IsFiltering || p.Filter != "" {
+		p.FilterInput.Width = max(innerWidth-18, 10)
+		filterBar = p.FilterInput.View()
+		if !p.IsFiltering && p.Filter != "" {
+			filterBar = fmt.Sprintf("🔍 Filter: %s %s", styles.SecondaryStyle.Render(p.Filter), styles.DescStyle.Render("[Esc: Clear]"))
+		}
+		filterBar = styles.FitLine(filterBar, innerWidth)
+	}
+
 	if totalItems == 0 {
-		rows = append(rows,
-			"",
-			styles.MutedItemStyle.Render("No SDK packages found."),
-			styles.DescStyle.Render("Press [i] to install."),
-		)
+		if p.Filter != "" {
+			rows = append(rows,
+				"",
+				styles.MutedItemStyle.Render(fmt.Sprintf("No packages matching \"%s\".", styles.Truncate(p.Filter, 20))),
+				styles.DescStyle.Render("Press [Esc] to clear search."),
+			)
+		} else {
+			rows = append(rows,
+				"",
+				styles.MutedItemStyle.Render("No SDK packages found."),
+				styles.DescStyle.Render("Press [i] to install."),
+			)
+		}
 	} else {
 		visibleRows := p.Height - 6
+		if filterBar != "" {
+			visibleRows -= 2
+		}
 		if visibleRows < 1 {
 			visibleRows = 1
 		}
 
-		endIdx := p.ScrollOffset + visibleRows
-		if endIdx > loadedToShow {
-			endIdx = loadedToShow
-		}
+		endIdx := min(p.ScrollOffset+visibleRows, loadedToShow)
 
 		for i := p.ScrollOffset; i < endIdx; i++ {
 			pkg := p.Filtered[i]
@@ -328,37 +388,38 @@ func (p *SDKPane) View() string {
 		}
 	}
 
-	// Dynamic hints based on width
+	// Dynamic hints based on width & search state
 	var hints string
-	if innerWidth < 40 {
+	if p.IsFiltering {
+		hints = lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.KeyStyle.Render("[Enter]"), styles.DescStyle.Render(" Confirm  "),
+			styles.KeyStyle.Render("[Esc]"), styles.DescStyle.Render(" Clear"),
+		)
+	} else if innerWidth < 45 {
 		hints = lipgloss.JoinHorizontal(lipgloss.Left,
 			styles.KeyStyle.Render("[i]"), styles.DescStyle.Render(" Add "),
-			styles.KeyStyle.Render("[u]"), styles.DescStyle.Render(" Upd "),
+			styles.KeyStyle.Render("[/]"), styles.DescStyle.Render(" Find "),
 			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Del"),
 		)
 	} else {
 		hints = lipgloss.JoinHorizontal(lipgloss.Left,
 			styles.KeyStyle.Render("[i]"), styles.DescStyle.Render(" Install  "),
+			styles.KeyStyle.Render("[/]"), styles.DescStyle.Render(" Filter  "),
 			styles.KeyStyle.Render("[u]"), styles.DescStyle.Render(" Update  "),
-			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Remove  "),
-			styles.KeyStyle.Render("[PgDn]"), styles.DescStyle.Render(" More"),
+			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Remove"),
 		)
 	}
 	hints = styles.FitLine(hints, innerWidth)
 
-	// Clamp rows to exact max height
-	maxLines := max(p.Height-6, 1)
-	if len(rows) > maxLines {
-		rows = rows[:maxLines]
+	// Build inner content
+	var contentElements []string
+	contentElements = append(contentElements, header, "")
+	if filterBar != "" {
+		contentElements = append(contentElements, filterBar, "")
 	}
+	contentElements = append(contentElements, strings.Join(rows, "\n"), "", hints)
 
-	content := lipgloss.JoinVertical(lipgloss.Left,
-		header,
-		"",
-		strings.Join(rows, "\n"),
-		"",
-		hints,
-	)
+	content := lipgloss.JoinVertical(lipgloss.Left, contentElements...)
 
 	return boxStyle.
 		Width(p.Width).
