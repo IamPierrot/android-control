@@ -1,0 +1,87 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            artifact: androidctl-linux-amd64
+
+          - os: ubuntu-latest
+            goos: linux
+            goarch: arm64
+            artifact: androidctl-linux-arm64
+
+          - os: windows-latest
+            goos: windows
+            goarch: amd64
+            artifact: androidctl-windows-amd64.exe
+
+          - os: windows-latest
+            goos: windows
+            goarch: arm64
+            artifact: androidctl-windows-arm64.exe
+
+          - os: macos-latest
+            goos: darwin
+            goarch: amd64
+            artifact: androidctl-macos-amd64
+
+          - os: macos-latest
+            goos: darwin
+            goarch: arm64
+            artifact: androidctl-macos-arm64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          mkdir -p dist
+
+          EXT=""
+          if [ "$GOOS" = "windows" ]; then
+            EXT=".exe"
+          fi
+
+          go build \
+            -trimpath \
+            -ldflags="-s -w" \
+            -o "dist/${{ matrix.artifact }}" \
+            ./cmd/androidctl
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}
