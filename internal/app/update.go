@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -12,13 +11,19 @@ import (
 	"github.com/iampierrot/androidctl/internal/ui/components"
 )
 
-// RefreshDataMsg holds loaded dashboard state
-type RefreshDataMsg struct {
+// QuickInitDoneMsg signals instant completion of local inspection (<20ms)
+type QuickInitDoneMsg struct {
 	Emulators []android.EmulatorInstance
 	AVDs      []android.AVDInfo
 	SDKs      []android.SDKPackage
 	Info      android.SystemInfo
 	Err       error
+}
+
+// FullSDKCatalogLoadedMsg delivers the complete asynchronously fetched SDK catalog
+type FullSDKCatalogLoadedMsg struct {
+	Packages []android.SDKPackage
+	Err      error
 }
 
 // CommandDoneMsg signals completion of an asynchronous command
@@ -30,7 +35,8 @@ type CommandDoneMsg struct {
 
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(
-		m.refreshCmd(),
+		m.loadingSpinner.Tick,
+		m.quickInitCmd(),
 		m.modal.Spinner.Tick,
 	)
 }
@@ -43,18 +49,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		m.isSmall = (m.width < 96 || m.height < 28)
 		m.updatePaneDimensions()
 
-	case RefreshDataMsg:
-		if msg.Err == nil {
-			m.emulatorPane.Emulators = msg.Emulators
-			m.emulatorPane.AVDs = msg.AVDs
-			m.avdPane.AVDs = msg.AVDs
-			m.sdkPane.SetPackages(msg.SDKs)
-			m.infoPane.Info = msg.Info
-			m.statusBar.Notification = fmt.Sprintf("Synced at %s", time.Now().Format("15:04:05"))
-		} else {
-			m.statusBar.Notification = fmt.Sprintf("Sync error: %v", msg.Err)
+	case QuickInitDoneMsg:
+		// 1. Instant local population (<20ms)
+		m.emulatorPane.Emulators = msg.Emulators
+		m.emulatorPane.AVDs = msg.AVDs
+		m.avdPane.AVDs = msg.AVDs
+		m.sdkPane.SetPackages(msg.SDKs)
+		m.sdkPane.IsSyncing = true
+		m.infoPane.Info = msg.Info
+		m.statusBar.Notification = "System ready. Syncing full catalog in background..."
+
+		// 2. Immediately open Dashboard without any waiting
+		m.state = StateDashboard
+
+		// 3. Dispatch non-blocking background fetch for full online catalog
+		cmds = append(cmds, m.fetchFullSDKCatalogCmd())
+
+	case FullSDKCatalogLoadedMsg:
+		// Background catalog arrived
+		m.sdkPane.IsSyncing = false
+		if msg.Err == nil && len(msg.Packages) > 0 {
+			m.sdkPane.SetPackages(msg.Packages)
+			m.statusBar.Notification = fmt.Sprintf("Catalog synced: %d SDK packages available", len(msg.Packages))
 		}
 
 	case CommandDoneMsg:
@@ -70,9 +89,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.modal.Close()
 			}
 		}
-		cmds = append(cmds, m.refreshCmd())
+		cmds = append(cmds, m.quickInitCmd())
 
 	case spinner.TickMsg:
+		if m.state == StateLoading {
+			var cmd tea.Cmd
+			m.loadingSpinner, cmd = m.loadingSpinner.Update(msg)
+			cmds = append(cmds, cmd)
+		}
 		if m.modal.Type != components.ModalNone {
 			var cmd tea.Cmd
 			m.modal.Spinner, cmd = m.modal.Spinner.Update(msg)
@@ -80,7 +104,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.KeyMsg:
-		// 1. If Modal is open, forward key events to Modal
+		// 1. If Modal is open, forward key events to Modal handler
 		if m.modal.Type != components.ModalNone {
 			return m.handleModalKeys(msg)
 		}
@@ -101,8 +125,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateActivePaneFocus()
 			return m, nil
 
+		// Jump directly to pane: 1:Info, 2:SDK, 3:Emulator, 4:AVD
 		case "1":
-			m.activePane = PaneEmulator
+			m.activePane = PaneInfo
 			m.updateActivePaneFocus()
 			return m, nil
 
@@ -112,18 +137,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 
 		case "3":
-			m.activePane = PaneAVD
+			m.activePane = PaneEmulator
 			m.updateActivePaneFocus()
 			return m, nil
 
 		case "4":
-			m.activePane = PaneInfo
+			m.activePane = PaneAVD
 			m.updateActivePaneFocus()
 			return m, nil
 
 		case "r":
 			m.statusBar.Notification = "Refreshing data from Android CLI..."
-			return m, m.refreshCmd()
+			return m, m.quickInitCmd()
 
 		case "?", "h":
 			m.modal.OpenHelp()
@@ -132,10 +157,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// List Navigation
 		case "up":
 			switch m.activePane {
-			case PaneEmulator:
-				m.emulatorPane.Prev()
+			case PaneInfo:
 			case PaneSDK:
 				m.sdkPane.Prev()
+			case PaneEmulator:
+				m.emulatorPane.Prev()
 			case PaneAVD:
 				m.avdPane.Prev()
 			}
@@ -143,24 +169,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "down":
 			switch m.activePane {
-			case PaneEmulator:
-				m.emulatorPane.Next()
+			case PaneInfo:
 			case PaneSDK:
 				m.sdkPane.Next()
+			case PaneEmulator:
+				m.emulatorPane.Next()
 			case PaneAVD:
 				m.avdPane.Next()
 			}
 			return m, nil
 
+		case "pgup":
+			if m.activePane == PaneSDK {
+				m.sdkPane.PageUp()
+			}
+			return m, nil
+
+		case "pgdown":
+			if m.activePane == PaneSDK {
+				m.sdkPane.PageDown()
+			}
+			return m, nil
+
 		// Action: Start Emulator / Launch AVD
 		case "s":
-			switch m.activePane {
-			case PaneEmulator:
+			if m.activePane == PaneEmulator {
 				if avd := m.emulatorPane.SelectedAVD(); avd != nil {
 					m.statusBar.Notification = fmt.Sprintf("Launching emulator for %s...", avd.Name)
 					return m, m.startEmulatorCmd(avd.Name, false, false)
 				}
-			case PaneAVD:
+			} else if m.activePane == PaneAVD {
 				if avd := m.avdPane.SelectedAVD(); avd != nil {
 					m.statusBar.Notification = fmt.Sprintf("Launching emulator for %s...", avd.Name)
 					return m, m.startEmulatorCmd(avd.Name, false, false)
@@ -189,7 +227,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 
-		// Action: Cold Boot
+		// Action: Cold Boot or Create AVD
 		case "c":
 			if m.activePane == PaneEmulator {
 				if avd := m.emulatorPane.SelectedAVD(); avd != nil {
@@ -201,7 +239,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 
-		// Action: Install SDK Component (using android.exe)
+		// Action: Open Interactive SDK Installer (android.exe)
 		case "i":
 			initVal := "platforms;android-35"
 			if m.activePane == PaneSDK {
@@ -226,8 +264,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.activePane == PaneAVD {
 				if avd := m.avdPane.SelectedAVD(); avd != nil {
 					avdName := avd.Name
-					m.modal.OpenConfirm("Delete AVD", fmt.Sprintf("Are you sure you want to delete virtual device '%s'?", avdName), func() {
-						// confirm action executed in modal
+					m.modal.OpenConfirm("Delete AVD (avdmanager)", fmt.Sprintf("Are you sure you want to delete virtual device '%s'?", avdName), func() {
 					})
 					return m, nil
 				}
@@ -235,7 +272,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if pkg := m.sdkPane.SelectedPackage(); pkg != nil && pkg.Installed {
 					pkgPath := pkg.Path
 					m.modal.OpenConfirm("Remove SDK Component", fmt.Sprintf("Remove '%s' from SDK installation?", pkgPath), func() {
-						// handled
 					})
 					return m, nil
 				}
@@ -248,13 +284,61 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.modal.Type {
+
 	case components.ModalInstallSDK:
 		switch msg.String() {
 		case "esc":
 			m.modal.Close()
 			return m, nil
+
+		case "tab":
+			if m.modal.FocusIndex == 0 {
+				m.modal.FocusIndex = 1
+				m.modal.CustomInput.Focus()
+			} else {
+				m.modal.FocusIndex = 0
+				m.modal.CustomInput.Blur()
+			}
+			return m, nil
+
+		case "left":
+			if m.modal.FocusIndex == 0 {
+				m.modal.SDKCategoryIndex = (m.modal.SDKCategoryIndex - 1 + 4) % 4
+				m.modal.SDKOptionIndex = 0
+			}
+			return m, nil
+
+		case "right":
+			if m.modal.FocusIndex == 0 {
+				m.modal.SDKCategoryIndex = (m.modal.SDKCategoryIndex + 1) % 4
+				m.modal.SDKOptionIndex = 0
+			}
+			return m, nil
+
+		case "up":
+			if m.modal.FocusIndex == 0 {
+				if m.modal.SDKCategoryIndex < len(m.modal.SDKOptions) {
+					total := len(m.modal.SDKOptions[m.modal.SDKCategoryIndex])
+					if total > 0 {
+						m.modal.SDKOptionIndex = (m.modal.SDKOptionIndex - 1 + total) % total
+					}
+				}
+			}
+			return m, nil
+
+		case "down":
+			if m.modal.FocusIndex == 0 {
+				if m.modal.SDKCategoryIndex < len(m.modal.SDKOptions) {
+					total := len(m.modal.SDKOptions[m.modal.SDKCategoryIndex])
+					if total > 0 {
+						m.modal.SDKOptionIndex = (m.modal.SDKOptionIndex + 1) % total
+					}
+				}
+			}
+			return m, nil
+
 		case "enter":
-			pkg := strings.TrimSpace(m.modal.Input1.Value())
+			pkg := m.modal.SelectedSDKPackage()
 			if pkg != "" {
 				m.modal.OpenOutputLog("Installing "+pkg+" (android.exe)", "Starting package installation...\nRunning android.exe sdk install "+pkg, true)
 				return m, tea.Batch(
@@ -262,10 +346,13 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.installSDKCmd(pkg),
 				)
 			}
+
 		default:
-			var cmd tea.Cmd
-			m.modal.Input1, cmd = m.modal.Input1.Update(msg)
-			return m, cmd
+			if m.modal.FocusIndex == 1 {
+				var cmd tea.Cmd
+				m.modal.CustomInput, cmd = m.modal.CustomInput.Update(msg)
+				return m, cmd
+			}
 		}
 
 	case components.ModalCreateAVD:
@@ -273,60 +360,82 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "esc":
 			m.modal.Close()
 			return m, nil
-		case "tab", "down":
-			m.modal.FocusIndex = (m.modal.FocusIndex + 1) % 3
-			m.updateModalFocus()
+
+		case "tab", "shift+tab":
+			if msg.String() == "tab" {
+				m.modal.FocusIndex = (m.modal.FocusIndex + 1) % 3
+			} else {
+				m.modal.FocusIndex = (m.modal.FocusIndex - 1 + 3) % 3
+			}
+			if m.modal.FocusIndex == 0 {
+				m.modal.AVDNameInput.Focus()
+			} else {
+				m.modal.AVDNameInput.Blur()
+			}
 			return m, nil
-		case "shift+tab", "up":
-			m.modal.FocusIndex = (m.modal.FocusIndex - 1 + 3) % 3
-			m.updateModalFocus()
+
+		case "up":
+			if m.modal.FocusIndex == 1 {
+				total := len(m.modal.DeviceOptions)
+				if total > 0 {
+					m.modal.DeviceIndex = (m.modal.DeviceIndex - 1 + total) % total
+				}
+			} else if m.modal.FocusIndex == 2 {
+				total := len(m.modal.ImageOptions)
+				if total > 0 {
+					m.modal.ImageIndex = (m.modal.ImageIndex - 1 + total) % total
+				}
+			}
 			return m, nil
+
+		case "down":
+			if m.modal.FocusIndex == 1 {
+				total := len(m.modal.DeviceOptions)
+				if total > 0 {
+					m.modal.DeviceIndex = (m.modal.DeviceIndex + 1) % total
+				}
+			} else if m.modal.FocusIndex == 2 {
+				total := len(m.modal.ImageOptions)
+				if total > 0 {
+					m.modal.ImageIndex = (m.modal.ImageIndex + 1) % total
+				}
+			}
+			return m, nil
+
 		case "enter":
-			name := strings.TrimSpace(m.modal.Input1.Value())
-			img := strings.TrimSpace(m.modal.Input2.Value())
-			profile := strings.TrimSpace(m.modal.Input3.Value())
+			name, img, profile := m.modal.SelectedAVDParams()
 			if name != "" {
-				m.modal.OpenOutputLog("Creating AVD "+name, "Configuring virtual device...\nProfile: "+profile+"\nImage: "+img, true)
+				m.modal.OpenOutputLog("Creating AVD "+name+" (avdmanager)", fmt.Sprintf("Creating virtual device with avdmanager...\nName: %s\nProfile: %s\nImage: %s", name, profile, img), true)
 				return m, tea.Batch(
 					m.modal.Spinner.Tick,
 					m.createAVDCmd(name, img, profile),
 				)
 			}
+
 		default:
-			var cmd tea.Cmd
-			switch m.modal.FocusIndex {
-			case 0:
-				m.modal.Input1, cmd = m.modal.Input1.Update(msg)
-			case 1:
-				m.modal.Input2, cmd = m.modal.Input2.Update(msg)
-			case 2:
-				m.modal.Input3, cmd = m.modal.Input3.Update(msg)
+			if m.modal.FocusIndex == 0 {
+				var cmd tea.Cmd
+				m.modal.AVDNameInput, cmd = m.modal.AVDNameInput.Update(msg)
+				return m, cmd
 			}
-			return m, cmd
 		}
 
 	case components.ModalConfirm:
 		switch msg.String() {
-		case "y", "Y", "enter":
-			if m.activePane == PaneAVD {
-				if avd := m.avdPane.SelectedAVD(); avd != nil {
-					name := avd.Name
-					m.modal.OpenOutputLog("Deleting AVD "+name, "Deleting device...", true)
-					return m, tea.Batch(
-						m.modal.Spinner.Tick,
-						m.deleteAVDCmd(name),
-					)
-				}
-			} else if m.activePane == PaneSDK {
-				if pkg := m.sdkPane.SelectedPackage(); pkg != nil {
-					pkgPath := pkg.Path
-					m.modal.OpenOutputLog("Removing SDK "+pkgPath, "Removing component...", true)
-					return m, tea.Batch(
-						m.modal.Spinner.Tick,
-						m.removeSDKCmd(pkgPath),
-					)
-				}
+		case "left", "right", "tab":
+			m.modal.ConfirmButtonIndex = (m.modal.ConfirmButtonIndex + 1) % 2
+			return m, nil
+
+		case "y", "Y":
+			return m.executeConfirmAction()
+
+		case "enter":
+			if m.modal.ConfirmButtonIndex == 0 {
+				return m.executeConfirmAction()
 			}
+			m.modal.Close()
+			return m, nil
+
 		case "n", "N", "esc":
 			m.modal.Close()
 			return m, nil
@@ -343,60 +452,94 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) updateModalFocus() {
-	m.modal.Input1.Blur()
-	m.modal.Input2.Blur()
-	m.modal.Input3.Blur()
-
-	switch m.modal.FocusIndex {
-	case 0:
-		m.modal.Input1.Focus()
-	case 1:
-		m.modal.Input2.Focus()
-	case 2:
-		m.modal.Input3.Focus()
+func (m Model) executeConfirmAction() (tea.Model, tea.Cmd) {
+	if m.activePane == PaneAVD {
+		if avd := m.avdPane.SelectedAVD(); avd != nil {
+			name := avd.Name
+			m.modal.OpenOutputLog("Deleting AVD "+name, "Deleting device with avdmanager...", true)
+			return m, tea.Batch(
+				m.modal.Spinner.Tick,
+				m.deleteAVDCmd(name),
+			)
+		}
+	} else if m.activePane == PaneSDK {
+		if pkg := m.sdkPane.SelectedPackage(); pkg != nil {
+			pkgPath := pkg.Path
+			m.modal.OpenOutputLog("Removing SDK "+pkgPath, "Removing component with android.exe...", true)
+			return m, tea.Batch(
+				m.modal.Spinner.Tick,
+				m.removeSDKCmd(pkgPath),
+			)
+		}
 	}
+	m.modal.Close()
+	return m, nil
 }
 
 func (m *Model) updateActivePaneFocus() {
-	m.emulatorPane.IsActive = (m.activePane == PaneEmulator)
-	m.sdkPane.IsActive = (m.activePane == PaneSDK)
-	m.avdPane.IsActive = (m.activePane == PaneAVD)
 	m.infoPane.IsActive = (m.activePane == PaneInfo)
+	m.sdkPane.IsActive = (m.activePane == PaneSDK)
+	m.emulatorPane.IsActive = (m.activePane == PaneEmulator)
+	m.avdPane.IsActive = (m.activePane == PaneAVD)
 
 	switch m.activePane {
-	case PaneEmulator:
-		m.statusBar.ActivePaneTitle = "Emulator Manager"
-	case PaneSDK:
-		m.statusBar.ActivePaneTitle = "SDK Manager"
-	case PaneAVD:
-		m.statusBar.ActivePaneTitle = "AVD Manager"
 	case PaneInfo:
-		m.statusBar.ActivePaneTitle = "Environment & Info"
+		m.statusBar.ActivePaneTitle = "[1] Environment & Info"
+	case PaneSDK:
+		m.statusBar.ActivePaneTitle = "[2] SDK Manager"
+	case PaneEmulator:
+		m.statusBar.ActivePaneTitle = "[3] Emulator Manager"
+	case PaneAVD:
+		m.statusBar.ActivePaneTitle = "[4] AVD Manager"
 	}
 }
 
 func (m *Model) updatePaneDimensions() {
-	halfWidth := (m.width - 2) / 2
-	if halfWidth < 30 {
-		halfWidth = 30
+	if m.isSmall {
+		// Single-pane full width and height in small screen adaptive tabbed mode
+		fullWidth := m.width - 2
+		if fullWidth < 28 {
+			fullWidth = 28
+		}
+		paneHeight := m.height - 8
+		if paneHeight < 8 {
+			paneHeight = 8
+		}
+
+		m.infoPane.Width = fullWidth
+		m.infoPane.Height = paneHeight
+
+		m.sdkPane.Width = fullWidth
+		m.sdkPane.Height = paneHeight
+
+		m.emulatorPane.Width = fullWidth
+		m.emulatorPane.Height = paneHeight
+
+		m.avdPane.Width = fullWidth
+		m.avdPane.Height = paneHeight
+	} else {
+		// 2x2 Grid Mode
+		halfWidth := (m.width - 3) / 2
+		if halfWidth < 30 {
+			halfWidth = 30
+		}
+		halfHeight := (m.height - 6) / 2
+		if halfHeight < 8 {
+			halfHeight = 8
+		}
+
+		m.infoPane.Width = halfWidth
+		m.infoPane.Height = halfHeight
+
+		m.sdkPane.Width = halfWidth
+		m.sdkPane.Height = halfHeight
+
+		m.emulatorPane.Width = halfWidth
+		m.emulatorPane.Height = halfHeight
+
+		m.avdPane.Width = halfWidth
+		m.avdPane.Height = halfHeight
 	}
-	halfHeight := (m.height - 6) / 2
-	if halfHeight < 8 {
-		halfHeight = 8
-	}
-
-	m.emulatorPane.Width = halfWidth
-	m.emulatorPane.Height = halfHeight
-
-	m.sdkPane.Width = halfWidth
-	m.sdkPane.Height = halfHeight
-
-	m.avdPane.Width = halfWidth
-	m.avdPane.Height = halfHeight
-
-	m.infoPane.Width = halfWidth
-	m.infoPane.Height = halfHeight
 
 	m.statusBar.Width = m.width
 	m.modal.Width = m.width
@@ -404,34 +547,32 @@ func (m *Model) updatePaneDimensions() {
 }
 
 // Commands
-func (m Model) refreshCmd() tea.Cmd {
+func (m Model) quickInitCmd() tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		emus, err := m.client.ListRunningEmulators(ctx)
-		if err != nil {
-			emus = nil
+		res := m.client.QuickInit(ctx)
+
+		return QuickInitDoneMsg{
+			Emulators: res.Emulators,
+			AVDs:      res.AVDs,
+			SDKs:      res.SDKs,
+			Info:      res.Info,
+			Err:       res.Err,
 		}
+	}
+}
 
-		avds, err := m.client.ListAVDs(ctx)
-		if err != nil {
-			avds = nil
-		}
+func (m Model) fetchFullSDKCatalogCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
 
-		sdks, err := m.client.ListSDKs(ctx)
-		if err != nil {
-			sdks = nil
-		}
-
-		info := m.client.GetSystemInfo(ctx)
-
-		return RefreshDataMsg{
-			Emulators: emus,
-			AVDs:      avds,
-			SDKs:      sdks,
-			Info:      info,
-			Err:       nil,
+		pkgs, err := m.client.ListSDKs(ctx)
+		return FullSDKCatalogLoadedMsg{
+			Packages: pkgs,
+			Err:      err,
 		}
 	}
 }

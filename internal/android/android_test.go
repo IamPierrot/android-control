@@ -112,3 +112,36 @@ func TestParseAvdManagerListOutput(t *testing.T) {
 		t.Errorf("expected tag/abi google_apis/arm64-v8a, got %s", avds[1].TagABI)
 	}
 }
+
+func TestParseSDKListOutput(t *testing.T) {
+	sampleOutput := `Installed packages:
+Path               | Version | Description
+-------            | ------- | -------
+build-tools;34.0.0 | 34.0.0  | Android SDK Build-Tools 34
+platforms;android-34| 1      | Android SDK Platform 34
+
+Available Packages:
+Path                                      | Version | Description
+-------                                   | ------- | -------
+build-tools;35.0.0                        | 35.0.0  | Android SDK Build-Tools 35
+platforms;android-35                      | 1       | Android SDK Platform 35
+system-images;android-35;google_apis;x86_64| 1      | Google APIs Intel x86_64 Atom System Image
+`
+	pkgs := parseSDKListOutput(sampleOutput)
+	if len(pkgs) < 5 {
+		t.Fatalf("expected at least 5 packages, got %d", len(pkgs))
+	}
+
+	if pkgs[0].Path != "build-tools;34.0.0" || !pkgs[0].Installed {
+		t.Errorf("expected installed build-tools;34.0.0, got %+v", pkgs[0])
+	}
+	if pkgs[1].Path != "platforms;android-34" || !pkgs[1].Installed {
+		t.Errorf("expected installed platforms;android-34, got %+v", pkgs[1])
+	}
+	if pkgs[2].Path != "build-tools;35.0.0" || pkgs[2].Installed {
+		t.Errorf("expected available build-tools;35.0.0, got %+v", pkgs[2])
+	}
+	if pkgs[3].Path != "platforms;android-35" || pkgs[3].Installed {
+		t.Errorf("expected available platforms;android-35, got %+v", pkgs[3])
+	}
+}

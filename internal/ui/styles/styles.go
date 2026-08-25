@@ -1,6 +1,8 @@
 package styles
 
 import (
+	"strings"
+
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -94,16 +96,13 @@ var (
 	SelectedItemStyle = lipgloss.NewStyle().
 				Bold(true).
 				Foreground(ColorPrimary).
-				Background(ColorHighlight).
-				Padding(0, 1)
+				Background(ColorHighlight)
 
 	ItemStyle = lipgloss.NewStyle().
-			Foreground(ColorText).
-			Padding(0, 1)
+			Foreground(ColorText)
 
 	MutedItemStyle = lipgloss.NewStyle().
-			Foreground(ColorMuted).
-			Padding(0, 1)
+			Foreground(ColorMuted)
 
 	// Key Help Styles
 	KeyStyle = lipgloss.NewStyle().
@@ -113,3 +112,41 @@ var (
 	DescStyle = lipgloss.NewStyle().
 			Foreground(ColorMuted)
 )
+
+// Truncate safely cuts a plain string so it does not exceed maxLen runes
+func Truncate(s string, maxLen int) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", "")
+	s = strings.ReplaceAll(s, "\t", " ")
+	s = strings.TrimSpace(s)
+
+	if maxLen <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxLen {
+		return s
+	}
+	if maxLen <= 3 {
+		return string(runes[:maxLen])
+	}
+	return string(runes[:maxLen-2]) + ".."
+}
+
+// FitLine ensures a rendered line never exceeds maxWidth visual columns
+func FitLine(line string, maxWidth int) string {
+	line = strings.ReplaceAll(line, "\r", "")
+	line = strings.ReplaceAll(line, "\n", "")
+
+	if maxWidth <= 0 {
+		return ""
+	}
+
+	w := lipgloss.Width(line)
+	if w <= maxWidth {
+		return line
+	}
+
+	// If line has ANSI escapes and is too wide, wrap/truncate with lipgloss style MaxWidth
+	return lipgloss.NewStyle().MaxWidth(maxWidth).Render(line)
+}

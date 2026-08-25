@@ -49,18 +49,34 @@ func (p *AVDPane) SelectedAVD() *android.AVDInfo {
 	return &p.AVDs[p.Cursor]
 }
 
-// View renders AVD Manager pane
 func (p *AVDPane) View() string {
 	boxStyle := styles.InactivePane
 	if p.IsActive {
 		boxStyle = styles.ActivePane
 	}
 
-	header := lipgloss.JoinHorizontal(lipgloss.Center,
-		styles.TitleStyle.Render("🤖 [3] AVD Manager (avdmanager)"),
-		"  ",
-		styles.BadgeInfo.Render(fmt.Sprintf("%d Devices", len(p.AVDs))),
-	)
+	innerWidth := max(p.Width-4, 15)
+
+	var header string
+	if innerWidth < 38 {
+		header = lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.TitleStyle.Render("🤖 [4] AVDs"),
+			" ",
+			styles.BadgeInfo.Render(fmt.Sprintf("%d", len(p.AVDs))),
+		)
+	} else if innerWidth < 50 {
+		header = lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.TitleStyle.Render("🤖 [4] AVD Manager"),
+			" ",
+			styles.BadgeInfo.Render(fmt.Sprintf("%d Dev", len(p.AVDs))),
+		)
+	} else {
+		header = lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.TitleStyle.Render("🤖 [4] AVD Manager (avdmanager)"),
+			"  ",
+			styles.BadgeInfo.Render(fmt.Sprintf("%d Devices", len(p.AVDs))),
+		)
+	}
 
 	var rows []string
 
@@ -68,34 +84,62 @@ func (p *AVDPane) View() string {
 		rows = append(rows,
 			"",
 			styles.MutedItemStyle.Render("No Virtual Devices created yet."),
-			styles.DescStyle.Render("Press [c] to create a new Android Virtual Device."),
+			styles.DescStyle.Render("Press [c] to create a new AVD."),
 		)
 	} else {
 		for i, avd := range p.AVDs {
-			abiBadge := lipgloss.NewStyle().Foreground(styles.ColorSecondary).Render(fmt.Sprintf("[%s]", avd.TagABI))
-			targetText := styles.DescStyle.Render(avd.Target)
-			line := fmt.Sprintf("%-18s %s %s", avd.Name, abiBadge, targetText)
+			abiText := avd.TagABI
+			if strings.Contains(abiText, "x86_64") {
+				abiText = "x86_64"
+			} else if strings.Contains(abiText, "arm64") {
+				abiText = "arm64"
+			}
+			abiBadge := lipgloss.NewStyle().Foreground(styles.ColorSecondary).Render(fmt.Sprintf("[%s]", abiText))
+
+			cleanName := strings.ReplaceAll(strings.ReplaceAll(avd.Name, "\r", ""), "\n", "")
+			cleanTarget := strings.ReplaceAll(strings.ReplaceAll(avd.Target, "\r", ""), "\n", "")
+
+			nameLen := 14
+			if innerWidth < 38 {
+				nameLen = 10
+			}
+			displayName := styles.Truncate(cleanName, nameLen)
+
+			availTargetLen := innerWidth - nameLen - len(abiText) - 7
+			if availTargetLen < 4 {
+				availTargetLen = 4
+			}
+			displayTarget := styles.Truncate(cleanTarget, availTargetLen)
+
+			line := fmt.Sprintf("%-12s %s %s", displayName, abiBadge, styles.DescStyle.Render(displayTarget))
+			line = styles.FitLine(line, innerWidth-2)
 
 			if i == p.Cursor && p.IsActive {
-				rows = append(rows, styles.SelectedItemStyle.Width(p.Width-6).Render("▶ "+line))
+				rows = append(rows, styles.SelectedItemStyle.Render("▶ "+line))
 			} else {
-				rows = append(rows, styles.ItemStyle.Width(p.Width-6).Render("  "+line))
+				rows = append(rows, styles.ItemStyle.Render("  "+line))
 			}
 		}
 	}
 
-	// Key hints
-	hints := lipgloss.JoinHorizontal(lipgloss.Left,
-		styles.KeyStyle.Render("[c]"), styles.DescStyle.Render(" Create AVD  "),
-		styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Delete  "),
-		styles.KeyStyle.Render("[s]"), styles.DescStyle.Render(" Launch  "),
-		styles.KeyStyle.Render("[r]"), styles.DescStyle.Render(" Refresh"),
-	)
-
-	maxLines := p.Height - 4
-	if maxLines < 1 {
-		maxLines = 1
+	var hints string
+	if innerWidth < 38 {
+		hints = lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.KeyStyle.Render("[c]"), styles.DescStyle.Render(" New "),
+			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Del "),
+			styles.KeyStyle.Render("[s]"), styles.DescStyle.Render(" Run"),
+		)
+	} else {
+		hints = lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.KeyStyle.Render("[c]"), styles.DescStyle.Render(" Create AVD  "),
+			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Delete  "),
+			styles.KeyStyle.Render("[s]"), styles.DescStyle.Render(" Launch"),
+		)
 	}
+	hints = styles.FitLine(hints, innerWidth)
+	header = styles.FitLine(header, innerWidth)
+
+	maxLines := max(p.Height-6, 1)
 	if len(rows) > maxLines {
 		rows = rows[:maxLines]
 	}
@@ -110,6 +154,8 @@ func (p *AVDPane) View() string {
 
 	return boxStyle.
 		Width(p.Width).
+		MaxWidth(p.Width).
 		Height(p.Height).
+		MaxHeight(p.Height).
 		Render(content)
 }

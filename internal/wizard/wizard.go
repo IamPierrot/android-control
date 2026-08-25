@@ -196,9 +196,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 
 		case "esc":
-			if m.step == StepPathInput {
+			switch m.step {
+			case StepPathInput:
 				m.step = StepWelcome
-			} else if m.step == StepScopeSelect {
+			case StepScopeSelect:
 				m.step = StepPathInput
 				m.pathInput.Focus()
 			}
@@ -229,7 +230,6 @@ func (m Model) startSetupAndDownloadCmd() tea.Cmd {
 		// 2. Download Android CLI
 		ctx := context.Background()
 		binPath, err := android.DownloadAndroidCLI(ctx, sdkPath, func(dl, total int64, pct float64, spd string) {
-			// Note: Sub-event updates can be emitted if needed
 		})
 		if err != nil {
 			return DownloadDoneMsg{Err: err}

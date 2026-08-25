@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -84,6 +86,10 @@ func (c *Client) execAndroid(ctx context.Context, args ...string) (string, error
 		output += stderr.String()
 	}
 
+	// Sanitize line endings and carriage returns across all platforms
+	output = strings.ReplaceAll(output, "\r\n", "\n")
+	output = strings.ReplaceAll(output, "\r", "")
+
 	if err != nil {
 		return output, fmt.Errorf("android command %v failed: %w (output: %s)", args, err, output)
 	}
@@ -140,7 +146,202 @@ func (c *Client) FindTool(name string) string {
 	return ""
 }
 
-// ListSDKs discovers installed and common available SDK packages
+// PreloadResult aggregates concurrently fetched dashboard data
+type PreloadResult struct {
+	Emulators []EmulatorInstance
+	AVDs      []AVDInfo
+	SDKs      []SDKPackage
+	Info      SystemInfo
+	Err       error
+}
+
+// Standard essential packages present on initial load
+var standardPackages = []string{
+	"platforms;android-35",
+	"platforms;android-34",
+	"platforms;android-33",
+	"platforms;android-32",
+	"platforms;android-31",
+	"build-tools;35.0.0",
+	"build-tools;34.0.0",
+	"build-tools;33.0.2",
+	"platform-tools",
+	"emulator",
+	"cmdline-tools;latest",
+	"system-images;android-35;google_apis;x86_64",
+	"system-images;android-35;google_apis;arm64-v8a",
+	"system-images;android-34;google_apis;x86_64",
+	"system-images;android-34;google_apis;arm64-v8a",
+}
+
+func (c *Client) getCacheFilePath() string {
+	if c.SDKPath != "" {
+		return filepath.Join(c.SDKPath, ".androidctl_sdk_cache.json")
+	}
+	if userHome, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(userHome, ".android", ".androidctl_sdk_cache.json")
+	}
+	return ""
+}
+
+func (c *Client) loadSDKCache() []SDKPackage {
+	cachePath := c.getCacheFilePath()
+	if cachePath == "" {
+		return nil
+	}
+	data, err := os.ReadFile(cachePath)
+	if err != nil {
+		return nil
+	}
+	var pkgs []SDKPackage
+	if err := json.Unmarshal(data, &pkgs); err != nil {
+		return nil
+	}
+	return pkgs
+}
+
+func (c *Client) saveSDKCache(pkgs []SDKPackage) {
+	cachePath := c.getCacheFilePath()
+	if cachePath == "" {
+		return
+	}
+	data, err := json.Marshal(pkgs)
+	if err == nil {
+		_ = os.WriteFile(cachePath, data, 0644)
+	}
+}
+
+// scanLocalAVDs inspects configured virtual devices from disk in milliseconds (<1ms) without JVM
+func (c *Client) scanLocalAVDs() []AVDInfo {
+	var avds []AVDInfo
+	seen := make(map[string]bool)
+
+	dirsToCheck := []string{
+		c.AVDPath,
+	}
+	if userHome, err := os.UserHomeDir(); err == nil {
+		dirsToCheck = append(dirsToCheck,
+			filepath.Join(userHome, ".android", "avd"),
+		)
+	}
+
+	for _, d := range dirsToCheck {
+		if d == "" {
+			continue
+		}
+		if entries, err := os.ReadDir(d); err == nil {
+			for _, e := range entries {
+				if strings.HasSuffix(e.Name(), ".ini") {
+					avdName := strings.TrimSuffix(e.Name(), ".ini")
+					if !seen[avdName] {
+						avd := c.parseAVDConfigFile(filepath.Join(d, e.Name()), avdName)
+						avds = append(avds, avd)
+						seen[avdName] = true
+					}
+				}
+			}
+		}
+	}
+	return avds
+}
+
+// QuickInit loads instant local data in milliseconds (<20ms) to allow instantaneous dashboard render
+func (c *Client) QuickInit(ctx context.Context) PreloadResult {
+	var (
+		wg   sync.WaitGroup
+		emus []EmulatorInstance
+		avds []AVDInfo
+		sdks []SDKPackage
+		info SystemInfo
+	)
+
+	wg.Add(4)
+
+	// Goroutine 1: Fast local SDK packages scan + cached packages + essential standard packages
+	go func() {
+		defer wg.Done()
+		localPkgs := c.scanLocalSDKPackages()
+		seen := make(map[string]bool)
+		for _, p := range localPkgs {
+			sdks = append(sdks, p)
+			seen[p.Path] = true
+		}
+
+		if cached := c.loadSDKCache(); len(cached) > 0 {
+			for _, cp := range cached {
+				if !seen[cp.Path] {
+					cp.Installed = false
+					sdks = append(sdks, cp)
+					seen[cp.Path] = true
+				}
+			}
+		}
+
+		for _, sp := range standardPackages {
+			if !seen[sp] {
+				sdks = append(sdks, SDKPackage{
+					Path:        sp,
+					Category:    categorizeSDK(sp),
+					Version:     extractVersion(sp),
+					Description: formatSDKDescription(sp),
+					Installed:   false,
+				})
+				seen[sp] = true
+			}
+		}
+	}()
+
+	// Goroutine 2: Instant local AVD inspection
+	go func() {
+		defer wg.Done()
+		avds = c.scanLocalAVDs()
+	}()
+
+	// Goroutine 3: Fast running emulators socket check
+	go func() {
+		defer wg.Done()
+		emus, _ = c.ListRunningEmulators(ctx)
+	}()
+
+	// Goroutine 4: System environment info
+	go func() {
+		defer wg.Done()
+		info = c.GetSystemInfo(ctx)
+	}()
+
+	wg.Wait()
+
+	// Link running emulators
+	for i := range avds {
+		for _, r := range emus {
+			if strings.EqualFold(r.AVDName, avds[i].Name) || strings.Contains(strings.ToLower(r.AVDName), strings.ToLower(avds[i].Name)) {
+				avds[i].IsRunning = true
+				avds[i].SerialPort = r.Serial
+				break
+			}
+		}
+	}
+
+	installedCount := 0
+	for _, p := range sdks {
+		if p.Installed {
+			installedCount++
+		}
+	}
+	info.InstalledSDKs = installedCount
+	info.TotalAVDs = len(avds)
+	info.ActiveEmus = len(emus)
+
+	return PreloadResult{
+		Emulators: emus,
+		AVDs:      avds,
+		SDKs:      sdks,
+		Info:      info,
+		Err:       nil,
+	}
+}
+
+// ListSDKs discovers installed and all available SDK packages using android sdk list --all
 func (c *Client) ListSDKs(ctx context.Context) ([]SDKPackage, error) {
 	var packages []SDKPackage
 	seen := make(map[string]bool)
@@ -152,52 +353,31 @@ func (c *Client) ListSDKs(ctx context.Context) ([]SDKPackage, error) {
 		seen[p.Path] = true
 	}
 
-	// 2. Try querying via android sdk list
-	out, err := c.execAndroid(ctx, "sdk", "list")
-	if err == nil && out != "" {
-		lines := strings.Split(out, "\n")
-		for _, line := range lines {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "Available") || strings.HasPrefix(line, "Installed") {
-				continue
-			}
-			parts := strings.Fields(line)
-			if len(parts) >= 1 {
-				pkgPath := parts[0]
-				if !seen[pkgPath] && (strings.Contains(pkgPath, "/") || strings.Contains(pkgPath, ";") || strings.HasPrefix(pkgPath, "platforms") || strings.HasPrefix(pkgPath, "build-tools") || strings.HasPrefix(pkgPath, "system-images")) {
-					category := categorizeSDK(pkgPath)
-					packages = append(packages, SDKPackage{
-						Path:        pkgPath,
-						Category:    category,
-						Version:     extractVersion(pkgPath),
-						Description: formatSDKDescription(pkgPath),
-						Installed:   false,
-					})
-					seen[pkgPath] = true
-				}
+	// 2. Query android sdk list --all (and fallback to sdkmanager --list)
+	out, err := c.execAndroid(ctx, "sdk", "list", "--all")
+	if err != nil || strings.TrimSpace(out) == "" {
+		if sdkMgr := c.FindTool("sdkmanager"); sdkMgr != "" {
+			cmd := exec.CommandContext(ctx, sdkMgr, "--list", "--include_obsolete")
+			cmd.Env = os.Environ()
+			if outBytes, err2 := cmd.CombinedOutput(); err2 == nil {
+				out = string(outBytes)
 			}
 		}
 	}
 
-	// 3. Fallback popular standard packages if catalog empty
-	standardPackages := []string{
-		"platforms;android-35",
-		"platforms;android-34",
-		"platforms;android-33",
-		"platforms;android-32",
-		"platforms;android-31",
-		"build-tools;35.0.0",
-		"build-tools;34.0.0",
-		"build-tools;33.0.2",
-		"platform-tools",
-		"emulator",
-		"cmdline-tools;latest",
-		"system-images;android-34;google_apis;x86_64",
-		"system-images;android-34;google_apis;arm64-v8a",
-		"system-images;android-35;google_apis;x86_64",
-		"system-images;android-35;google_apis;arm64-v8a",
+	if out != "" {
+		parsed := parseSDKListOutput(out)
+		for _, p := range parsed {
+			if !seen[p.Path] {
+				packages = append(packages, p)
+				seen[p.Path] = true
+			}
+		}
+		// Save to local cache for instant future startups
+		c.saveSDKCache(packages)
 	}
 
+	// 3. Fallback popular standard packages if catalog empty
 	for _, sp := range standardPackages {
 		if !seen[sp] {
 			packages = append(packages, SDKPackage{
@@ -214,7 +394,110 @@ func (c *Client) ListSDKs(ctx context.Context) ([]SDKPackage, error) {
 	return packages, nil
 }
 
-// scanLocalSDKPackages inspects the filesystem to discover all installed components
+func parseSDKListOutput(out string) []SDKPackage {
+	var packages []SDKPackage
+	seen := make(map[string]bool)
+
+	out = strings.ReplaceAll(out, "\r\n", "\n")
+	out = strings.ReplaceAll(out, "\r", "")
+
+	scanner := bufio.NewScanner(strings.NewReader(out))
+	isInstalledSection := false
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		line = cleanLine(line)
+		if line == "" || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "========") {
+			continue
+		}
+
+		lower := strings.ToLower(line)
+		if strings.HasPrefix(lower, "installed packages:") {
+			isInstalledSection = true
+			continue
+		} else if strings.HasPrefix(lower, "available packages:") || strings.HasPrefix(lower, "available updates:") {
+			isInstalledSection = false
+			continue
+		}
+
+		if strings.Contains(line, "|") {
+			parts := strings.Split(line, "|")
+			if len(parts) >= 2 {
+				pkgPath := cleanLine(parts[0])
+				if isValidSDKPath(pkgPath) && !seen[pkgPath] {
+					version := cleanLine(parts[1])
+					desc := ""
+					if len(parts) >= 3 {
+						desc = cleanLine(parts[2])
+					}
+					if desc == "" {
+						desc = formatSDKDescription(pkgPath)
+					}
+					packages = append(packages, SDKPackage{
+						Path:        pkgPath,
+						Category:    categorizeSDK(pkgPath),
+						Version:     version,
+						Description: desc,
+						Installed:   isInstalledSection,
+					})
+					seen[pkgPath] = true
+				}
+			}
+			continue
+		}
+
+		// Handle whitespace separated line
+		fields := strings.Fields(line)
+		if len(fields) >= 1 {
+			pkgPath := cleanLine(fields[0])
+			if isValidSDKPath(pkgPath) && !seen[pkgPath] {
+				version := "Latest"
+				if len(fields) >= 2 {
+					version = cleanLine(fields[1])
+				}
+				desc := formatSDKDescription(pkgPath)
+				if len(fields) >= 3 {
+					desc = cleanLine(strings.Join(fields[2:], " "))
+				}
+				packages = append(packages, SDKPackage{
+					Path:        pkgPath,
+					Category:    categorizeSDK(pkgPath),
+					Version:     version,
+					Description: desc,
+					Installed:   isInstalledSection,
+				})
+				seen[pkgPath] = true
+			}
+		}
+	}
+
+	return packages
+}
+
+func cleanLine(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", "")
+	s = strings.ReplaceAll(s, "\t", " ")
+	return strings.TrimSpace(s)
+}
+
+func isValidSDKPath(pkg string) bool {
+	if pkg == "" || pkg == "Path" || strings.HasPrefix(pkg, "---") || strings.HasPrefix(pkg, "===") {
+		return false
+	}
+	return strings.Contains(pkg, ";") || strings.Contains(pkg, "/") ||
+		strings.HasPrefix(pkg, "platforms") ||
+		strings.HasPrefix(pkg, "build-tools") ||
+		strings.HasPrefix(pkg, "system-images") ||
+		strings.HasPrefix(pkg, "platform-tools") ||
+		strings.HasPrefix(pkg, "emulator") ||
+		strings.HasPrefix(pkg, "cmdline-tools") ||
+		strings.HasPrefix(pkg, "ndk") ||
+		strings.HasPrefix(pkg, "cmake") ||
+		strings.HasPrefix(pkg, "sources") ||
+		strings.HasPrefix(pkg, "extras")
+}
+
 func (c *Client) scanLocalSDKPackages() []SDKPackage {
 	var pkgs []SDKPackage
 	if c.SDKPath == "" {
@@ -335,7 +618,6 @@ func (c *Client) scanLocalSDKPackages() []SDKPackage {
 	return pkgs
 }
 
-// InstallSDK installs one or more SDK packages using android.exe
 func (c *Client) InstallSDK(ctx context.Context, pkgName string) (string, error) {
 	// Standardize package syntax (replace ; with / or pass as needed)
 	formattedPkg := strings.ReplaceAll(pkgName, ";", "/")
@@ -423,15 +705,18 @@ func parseAvdManagerListOutput(out string) []AVDInfo {
 	var avds []AVDInfo
 	var current *AVDInfo
 
+	out = strings.ReplaceAll(out, "\r\n", "\n")
+	out = strings.ReplaceAll(out, "\r", "")
+
 	scanner := bufio.NewScanner(strings.NewReader(out))
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		line := cleanLine(scanner.Text())
 		if strings.HasPrefix(line, "Name:") {
 			if current != nil && current.Name != "" {
 				avds = append(avds, *current)
 			}
 			current = &AVDInfo{
-				Name:    strings.TrimSpace(strings.TrimPrefix(line, "Name:")),
+				Name:    cleanLine(strings.TrimPrefix(line, "Name:")),
 				Device:  "Generic Phone",
 				Target:  "Android API",
 				TagABI:  "x86_64",
@@ -439,25 +724,25 @@ func parseAvdManagerListOutput(out string) []AVDInfo {
 			}
 		} else if current != nil {
 			if strings.HasPrefix(line, "Device:") {
-				current.Device = strings.TrimSpace(strings.TrimPrefix(line, "Device:"))
+				current.Device = cleanLine(strings.TrimPrefix(line, "Device:"))
 			} else if strings.HasPrefix(line, "Path:") {
-				current.Path = strings.TrimSpace(strings.TrimPrefix(line, "Path:"))
+				current.Path = cleanLine(strings.TrimPrefix(line, "Path:"))
 			} else if strings.HasPrefix(line, "Target:") {
-				current.Target = strings.TrimSpace(strings.TrimPrefix(line, "Target:"))
+				current.Target = cleanLine(strings.TrimPrefix(line, "Target:"))
 			} else if strings.HasPrefix(line, "Based on:") {
 				parts := strings.Split(line, "Tag/ABI:")
 				if len(parts) > 1 {
-					current.BasedOn = strings.TrimSpace(strings.TrimPrefix(parts[0], "Based on:"))
-					current.TagABI = strings.TrimSpace(parts[1])
+					current.BasedOn = cleanLine(strings.TrimPrefix(parts[0], "Based on:"))
+					current.TagABI = cleanLine(parts[1])
 				} else {
-					current.BasedOn = strings.TrimSpace(strings.TrimPrefix(line, "Based on:"))
+					current.BasedOn = cleanLine(strings.TrimPrefix(line, "Based on:"))
 				}
 			} else if strings.HasPrefix(line, "Tag/ABI:") {
-				current.TagABI = strings.TrimSpace(strings.TrimPrefix(line, "Tag/ABI:"))
+				current.TagABI = cleanLine(strings.TrimPrefix(line, "Tag/ABI:"))
 			} else if strings.HasPrefix(line, "Skin:") {
-				current.Skin = strings.TrimSpace(strings.TrimPrefix(line, "Skin:"))
+				current.Skin = cleanLine(strings.TrimPrefix(line, "Skin:"))
 			} else if strings.HasPrefix(line, "Sdcard:") {
-				current.SdCard = strings.TrimSpace(strings.TrimPrefix(line, "Sdcard:"))
+				current.SdCard = cleanLine(strings.TrimPrefix(line, "Sdcard:"))
 			} else if strings.HasPrefix(line, "---------") {
 				if current.Name != "" {
 					avds = append(avds, *current)

@@ -50,18 +50,29 @@ func (p *EmulatorPane) SelectedAVD() *android.AVDInfo {
 	return &p.AVDs[p.Cursor]
 }
 
-// View renders the Emulator Manager pane
+// View renders the Emulator Manager pane with strict bounds
 func (p *EmulatorPane) View() string {
 	boxStyle := styles.InactivePane
 	if p.IsActive {
 		boxStyle = styles.ActivePane
 	}
 
-	header := lipgloss.JoinHorizontal(lipgloss.Center,
-		styles.TitleStyle.Render("📱 [1] Emulator Manager"),
-		"  ",
-		styles.BadgePurple.Render(fmt.Sprintf("%d Running / %d Total", len(p.Emulators), len(p.AVDs))),
-	)
+	innerWidth := max(p.Width-4, 15)
+
+	var header string
+	if innerWidth < 40 {
+		header = lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.TitleStyle.Render("📱 [3] Emulators"),
+			" ",
+			styles.BadgePurple.Render(fmt.Sprintf("%d", len(p.Emulators))),
+		)
+	} else {
+		header = lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.TitleStyle.Render("📱 [3] Emulator Manager"),
+			"  ",
+			styles.BadgePurple.Render(fmt.Sprintf("%d Running / %d Total", len(p.Emulators), len(p.AVDs))),
+		)
+	}
 
 	var rows []string
 
@@ -69,40 +80,62 @@ func (p *EmulatorPane) View() string {
 		rows = append(rows,
 			"",
 			styles.MutedItemStyle.Render("No Virtual Devices found."),
-			styles.DescStyle.Render("Create an AVD in [3] AVD Manager to launch emulators."),
+			styles.DescStyle.Render("Create in [4] AVD Manager."),
 		)
 	} else {
 		for i, avd := range p.AVDs {
 			statusIcon := "⚪"
-			statusText := styles.DescStyle.Render("Stopped")
+			statusText := "Stopped"
 			if avd.IsRunning {
 				statusIcon = "🟢"
-				statusText = styles.BadgeSuccess.Render("RUNNING: " + avd.SerialPort)
+				statusText = "RUN:" + avd.SerialPort
 			}
 
-			line := fmt.Sprintf("%s %-20s %s (%s)", statusIcon, avd.Name, statusText, avd.Target)
+			cleanName := strings.ReplaceAll(strings.ReplaceAll(avd.Name, "\r", ""), "\n", "")
+			cleanTarget := strings.ReplaceAll(strings.ReplaceAll(avd.Target, "\r", ""), "\n", "")
+
+			nameLen := 14
+			if innerWidth < 35 {
+				nameLen = 10
+			}
+			displayName := styles.Truncate(cleanName, nameLen)
+
+			availTargetLen := innerWidth - nameLen - len(statusText) - 8
+			if availTargetLen < 4 {
+				availTargetLen = 4
+			}
+			displayTarget := styles.Truncate(cleanTarget, availTargetLen)
+
+			line := fmt.Sprintf("%s %-12s %s %s", statusIcon, displayName, statusText, styles.DescStyle.Render(displayTarget))
+			line = styles.FitLine(line, innerWidth-2)
 
 			if i == p.Cursor && p.IsActive {
-				rows = append(rows, styles.SelectedItemStyle.Width(p.Width-6).Render("▶ "+line))
+				rows = append(rows, styles.SelectedItemStyle.Render("▶ "+line))
 			} else {
-				rows = append(rows, styles.ItemStyle.Width(p.Width-6).Render("  "+line))
+				rows = append(rows, styles.ItemStyle.Render("  "+line))
 			}
 		}
 	}
 
-	// Key hints at bottom of pane
-	hints := lipgloss.JoinHorizontal(lipgloss.Left,
-		styles.KeyStyle.Render("[s]"), styles.DescStyle.Render(" Start  "),
-		styles.KeyStyle.Render("[k]"), styles.DescStyle.Render(" Stop  "),
-		styles.KeyStyle.Render("[w]"), styles.DescStyle.Render(" Wipe Data  "),
-		styles.KeyStyle.Render("[c]"), styles.DescStyle.Render(" Cold Boot"),
-	)
-
-	// Ensure height constraint
-	maxLines := p.Height - 4
-	if maxLines < 1 {
-		maxLines = 1
+	var hints string
+	if innerWidth < 38 {
+		hints = lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.KeyStyle.Render("[s]"), styles.DescStyle.Render(" Run "),
+			styles.KeyStyle.Render("[k]"), styles.DescStyle.Render(" Stop "),
+			styles.KeyStyle.Render("[w]"), styles.DescStyle.Render(" Wipe"),
+		)
+	} else {
+		hints = lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.KeyStyle.Render("[s]"), styles.DescStyle.Render(" Start  "),
+			styles.KeyStyle.Render("[k]"), styles.DescStyle.Render(" Stop  "),
+			styles.KeyStyle.Render("[w]"), styles.DescStyle.Render(" Wipe  "),
+			styles.KeyStyle.Render("[c]"), styles.DescStyle.Render(" Cold"),
+		)
 	}
+	hints = styles.FitLine(hints, innerWidth)
+	header = styles.FitLine(header, innerWidth)
+
+	maxLines := max(p.Height-6, 1)
 	if len(rows) > maxLines {
 		rows = rows[:maxLines]
 	}
@@ -117,6 +150,8 @@ func (p *EmulatorPane) View() string {
 
 	return boxStyle.
 		Width(p.Width).
+		MaxWidth(p.Width).
 		Height(p.Height).
+		MaxHeight(p.Height).
 		Render(content)
 }
