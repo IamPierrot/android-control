@@ -54,7 +54,7 @@ Make sure you have [Go](https://go.dev/) installed.
 Clone the repository:
 
 ```bash
-git clone https://github.com/IamPierrot/androidctl.git
+git clone https://github.com/IamPierrot/android-control.git
 cd androidctl
 ```
 
