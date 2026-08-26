@@ -17,27 +17,27 @@ jobs:
         include:
           - goos: linux
             goarch: amd64
-            file: androidctl-linux-amd64
+            suffix: linux-amd64
 
           - goos: linux
             goarch: arm64
-            file: androidctl-linux-arm64
+            suffix: linux-arm64
 
           - goos: windows
             goarch: amd64
-            file: androidctl-windows-amd64.exe
+            suffix: win-x86_64.exe
 
           - goos: windows
             goarch: arm64
-            file: androidctl-windows-arm64.exe
+            suffix: win-arm64.exe
 
           - goos: darwin
             goarch: amd64
-            file: androidctl-macos-amd64
+            suffix: mac-amd64
 
           - goos: darwin
             goarch: arm64
-            file: androidctl-macos-arm64
+            suffix: mac-arm64
 
     steps:
       - uses: actions/checkout@v5
@@ -52,15 +52,15 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
-          mkdir dist
+          mkdir -p dist
 
           go build \
             -trimpath \
             -ldflags="-s -w" \
-            -o dist/${{ matrix.file }} \
+            -o "dist/androidctl-${{ github.ref_name }}-${{ matrix.suffix }}" \
             ./cmd/androidctl
 
-      - name: Release
+      - name: Upload Release Asset
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
