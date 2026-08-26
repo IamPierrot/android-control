@@ -8,11 +8,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/iampierrot/androidctl/internal/android"
+	"github.com/iampierrot/androidctl/internal/config"
 	"github.com/iampierrot/androidctl/internal/ui/styles"
 )
-
-const initialSDKBatch = 20
-const loadMoreBatch = 15
 
 // SDKPane represents the SDK Manager quadrant with virtualized scrolling, lazy loading, and live search/filter
 type SDKPane struct {
@@ -42,7 +40,7 @@ func NewSDKPane() SDKPane {
 	return SDKPane{
 		Cursor:       0,
 		ScrollOffset: 0,
-		LoadedLimit:  initialSDKBatch,
+		LoadedLimit:  config.InitialSDKBatch,
 		IsSyncing:    false,
 		FilterInput:  ti,
 		IsFiltering:  false,
@@ -76,25 +74,91 @@ func (p *SDKPane) UpdateFilter(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// SetPackages updates package list and resets scroll & lazy loading
+// CanonicalPackageKey returns normalized unique key for deduplicating packages
+func CanonicalPackageKey(path string) string {
+	k := strings.ToLower(strings.TrimSpace(path))
+	k = strings.ReplaceAll(k, "/", ";")
+	return k
+}
+
+// SetPackages updates package list, performs deep deduplication, and preserves installed states
 func (p *SDKPane) SetPackages(pkgs []android.SDKPackage) {
-	p.Packages = pkgs
-	p.LoadedLimit = initialSDKBatch
+	pkgMap := make(map[string]android.SDKPackage)
+	var orderedKeys []string
+
+	// First record existing packages
+	for _, existing := range p.Packages {
+		key := CanonicalPackageKey(existing.Path)
+		if _, exists := pkgMap[key]; !exists {
+			orderedKeys = append(orderedKeys, key)
+		}
+		pkgMap[key] = existing
+	}
+
+	// Merge incoming packages
+	for _, incoming := range pkgs {
+		key := CanonicalPackageKey(incoming.Path)
+		if existing, exists := pkgMap[key]; exists {
+			// Merge fields: prioritize Installed status and location
+			if incoming.Installed {
+				existing.Installed = true
+				if incoming.Location != "" {
+					existing.Location = incoming.Location
+				}
+				if incoming.Size != "" {
+					existing.Size = incoming.Size
+				}
+			}
+			if existing.Description == "" && incoming.Description != "" {
+				existing.Description = incoming.Description
+			}
+			if (existing.Version == "" || existing.Version == "Latest") && incoming.Version != "" {
+				existing.Version = incoming.Version
+			}
+			pkgMap[key] = existing
+		} else {
+			orderedKeys = append(orderedKeys, key)
+			pkgMap[key] = incoming
+		}
+	}
+
+	var merged []android.SDKPackage
+	for _, k := range orderedKeys {
+		item := pkgMap[k]
+		// Standardize displayed path format
+		item.Path = strings.ReplaceAll(item.Path, "/", ";")
+		merged = append(merged, item)
+	}
+
+	p.Packages = merged
+	p.LoadedLimit = config.InitialSDKBatch
 	p.ApplyFilter()
 }
 
 // AppendPackages progressively merges newly discovered packages from background stream
 func (p *SDKPane) AppendPackages(newPkgs []android.SDKPackage) {
-	seen := make(map[string]bool)
-	for _, existing := range p.Packages {
-		seen[existing.Path] = true
+	pkgMap := make(map[string]int)
+	for i, existing := range p.Packages {
+		key := CanonicalPackageKey(existing.Path)
+		pkgMap[key] = i
 	}
 
 	added := false
 	for _, np := range newPkgs {
-		if !seen[np.Path] {
+		key := CanonicalPackageKey(np.Path)
+		np.Path = strings.ReplaceAll(np.Path, "/", ";")
+		if idx, exists := pkgMap[key]; exists {
+			// Update existing item if incoming is marked installed
+			if np.Installed && !p.Packages[idx].Installed {
+				p.Packages[idx].Installed = true
+				if np.Location != "" {
+					p.Packages[idx].Location = np.Location
+				}
+				added = true
+			}
+		} else {
 			p.Packages = append(p.Packages, np)
-			seen[np.Path] = true
+			pkgMap[key] = len(p.Packages) - 1
 			added = true
 		}
 	}
@@ -126,8 +190,8 @@ func (p *SDKPane) ApplyFilter() {
 	if p.LoadedLimit > total {
 		p.LoadedLimit = total
 	}
-	if p.LoadedLimit < initialSDKBatch && total >= initialSDKBatch {
-		p.LoadedLimit = initialSDKBatch
+	if p.LoadedLimit < config.InitialSDKBatch && total >= config.InitialSDKBatch {
+		p.LoadedLimit = config.InitialSDKBatch
 	}
 
 	if p.Cursor >= total {
@@ -150,7 +214,7 @@ func (p *SDKPane) Next() {
 		p.Cursor++
 		// Lazy-load more items when cursor gets close to currently loaded limit
 		if p.Cursor >= p.LoadedLimit-3 && p.LoadedLimit < total {
-			p.LoadedLimit += loadMoreBatch
+			p.LoadedLimit += config.LoadMoreBatch
 			if p.LoadedLimit > total {
 				p.LoadedLimit = total
 			}
@@ -190,7 +254,7 @@ func (p *SDKPane) PageDown() {
 		p.Cursor = total - 1
 	}
 	if p.Cursor >= p.LoadedLimit-3 && p.LoadedLimit < total {
-		p.LoadedLimit += loadMoreBatch
+		p.LoadedLimit += config.LoadMoreBatch
 		if p.LoadedLimit > total {
 			p.LoadedLimit = total
 		}

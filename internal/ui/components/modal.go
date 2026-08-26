@@ -7,19 +7,21 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/iampierrot/androidctl/internal/android"
+	"github.com/iampierrot/androidctl/internal/config"
 	"github.com/iampierrot/androidctl/internal/ui/styles"
 )
 
-// ModalType specifies the active popup dialog
-type ModalType int
+// ModalType re-exports modal dialog type from config
+type ModalType = config.ModalType
 
 const (
-	ModalNone ModalType = iota
-	ModalInstallSDK
-	ModalCreateAVD
-	ModalConfirm
-	ModalOutputLog
-	ModalHelp
+	ModalNone       = config.ModalNone
+	ModalInstallSDK = config.ModalInstallSDK
+	ModalCreateAVD  = config.ModalCreateAVD
+	ModalConfirm    = config.ModalConfirm
+	ModalOutputLog  = config.ModalOutputLog
+	ModalHelp       = config.ModalHelp
 )
 
 // OptionItem represents a selectable choice in modal lists
@@ -59,6 +61,7 @@ type ModalState struct {
 	// Output logs & spinner
 	OutputLog string
 	IsRunning bool
+	IsError   bool
 	Spinner   spinner.Model
 
 	Width  int
@@ -85,20 +88,26 @@ func NewModalState() ModalState {
 		Spinner:      sp,
 		CustomInput:  tiCustom,
 		AVDNameInput: tiAVD,
+		IsError:      false,
 	}
 }
 
-// OpenInstallSDK sets up an interactive catalog of recommended packages & search
-func (m *ModalState) OpenInstallSDK(initialValue string) {
+// OpenInstallSDK sets up an interactive catalog of uninstalled recommended packages & custom search
+func (m *ModalState) OpenInstallSDK(selectedPkg *android.SDKPackage, allPackages []android.SDKPackage) {
 	m.Type = ModalInstallSDK
 	m.Title = "📦 Install SDK Component (via android cli)"
-	m.FocusIndex = 0 // 0: Categories/List, 1: Custom input
-	m.SDKCategoryIndex = 0
-	m.SDKOptionIndex = 0
 
-	m.CustomInput.SetValue(initialValue)
+	// Build map of already installed packages to exclude them
+	installedMap := make(map[string]bool)
+	for _, p := range allPackages {
+		if p.Installed {
+			installedMap[p.Path] = true
+			installedMap[strings.ReplaceAll(p.Path, ";", "/")] = true
+			installedMap[strings.ReplaceAll(p.Path, "/", ";")] = true
+		}
+	}
 
-	m.SDKOptions = [][]OptionItem{
+	masterOptions := [][]OptionItem{
 		// 0: Platforms
 		{
 			{Label: "Android 15 (API 35) Platform", Value: "platforms;android-35", Description: "Latest Android SDK platform"},
@@ -127,15 +136,83 @@ func (m *ModalState) OpenInstallSDK(initialValue string) {
 			{Label: "Command-line Tools (latest)", Value: "cmdline-tools;latest", Description: "Core sdkmanager and avdmanager tools"},
 		},
 	}
+
+	// Filter out already installed components
+	var filteredOptions [][]OptionItem
+	for _, catOpts := range masterOptions {
+		var uninstalledInCat []OptionItem
+		for _, opt := range catOpts {
+			if !installedMap[opt.Value] && !installedMap[strings.ReplaceAll(opt.Value, ";", "/")] {
+				uninstalledInCat = append(uninstalledInCat, opt)
+			}
+		}
+		filteredOptions = append(filteredOptions, uninstalledInCat)
+	}
+	m.SDKOptions = filteredOptions
+
+	// Determine initial selection and focus
+	selectedTarget := ""
+	if selectedPkg != nil {
+		selectedTarget = selectedPkg.Path
+	}
+
+	foundInPresets := false
+	if selectedTarget != "" && (!selectedPkg.Installed) {
+		for catIdx, catOpts := range m.SDKOptions {
+			for optIdx, opt := range catOpts {
+				if strings.EqualFold(opt.Value, selectedTarget) || strings.EqualFold(strings.ReplaceAll(opt.Value, ";", "/"), strings.ReplaceAll(selectedTarget, ";", "/")) {
+					m.SDKCategoryIndex = catIdx
+					m.SDKOptionIndex = optIdx
+					m.FocusIndex = 0 // List focused
+					m.CustomInput.SetValue(selectedTarget)
+					m.CustomInput.Blur()
+					foundInPresets = true
+					break
+				}
+			}
+			if foundInPresets {
+				break
+			}
+		}
+
+		// If uninstalled package was selected but not in presets, focus directly on CustomInput with value prefilled
+		if !foundInPresets {
+			m.FocusIndex = 1 // Custom input focused
+			m.CustomInput.SetValue(selectedTarget)
+			m.CustomInput.Focus()
+			// Default category to first non-empty category
+			for i, catOpts := range m.SDKOptions {
+				if len(catOpts) > 0 {
+					m.SDKCategoryIndex = i
+					m.SDKOptionIndex = 0
+					break
+				}
+			}
+		}
+	} else {
+		// Default to first non-empty category
+		m.FocusIndex = 0
+		m.CustomInput.SetValue("")
+		m.CustomInput.Blur()
+		m.SDKCategoryIndex = 0
+		m.SDKOptionIndex = 0
+		for i, catOpts := range m.SDKOptions {
+			if len(catOpts) > 0 {
+				m.SDKCategoryIndex = i
+				m.SDKOptionIndex = 0
+				break
+			}
+		}
+	}
 }
 
-// OpenCreateAVD sets up interactive wizard for creating virtual devices
-func (m *ModalState) OpenCreateAVD() {
+// OpenCreateAVD sets up interactive wizard for creating virtual devices using installed system images
+func (m *ModalState) OpenCreateAVD(allPackages []android.SDKPackage) {
 	m.Type = ModalCreateAVD
 	m.Title = "🤖 Create New Virtual Device (avdmanager)"
 	m.FocusIndex = 0 // 0: AVD Name, 1: Device Profile, 2: System Image
 
-	m.AVDNameInput.SetValue("Pixel_8_API_34")
+	m.AVDNameInput.SetValue("Pixel_8_Virtual_Device")
 	m.AVDNameInput.Focus()
 
 	m.DeviceOptions = []OptionItem{
@@ -149,31 +226,74 @@ func (m *ModalState) OpenCreateAVD() {
 	}
 	m.DeviceIndex = 1 // Default Pixel 8
 
-	m.ImageOptions = []OptionItem{
-		{Label: "Android 14.0 (API 34) Google APIs (x86_64)", Value: "system-images;android-34;google_apis;x86_64", Description: "Recommended stable Google APIs image"},
-		{Label: "Android 15.0 (API 35) Google APIs (x86_64)", Value: "system-images;android-35;google_apis;x86_64", Description: "Latest Android 15 Google APIs image"},
-		{Label: "Android 14.0 (API 34) Google APIs (arm64-v8a)", Value: "system-images;android-34;google_apis;arm64-v8a", Description: "Apple Silicon M1/M2/M3 native image"},
-		{Label: "Android 14.0 (API 34) Google Play (x86_64)", Value: "system-images;android-34;google_apis_playstore;x86_64", Description: "With official Play Store"},
-		{Label: "Android 13.0 (API 33) Google APIs (x86_64)", Value: "system-images;android-33;google_apis;x86_64", Description: "Android 13 Tiramisu image"},
+	// Extract installed and available system images from packages
+	var installedImgs []OptionItem
+	var uninstalledImgs []OptionItem
+	seenImgs := make(map[string]bool)
+
+	for _, p := range allPackages {
+		if p.Category == config.CategorySystemImage || strings.HasPrefix(p.Path, "system-images") {
+			cleanPath := strings.ReplaceAll(p.Path, "/", ";")
+			canonical := strings.ToLower(cleanPath)
+			if seenImgs[canonical] {
+				continue
+			}
+			seenImgs[canonical] = true
+
+			label := p.Description
+			if label == "" || label == p.Path {
+				label = cleanPath
+			}
+
+			item := OptionItem{
+				Label:       label,
+				Value:       cleanPath,
+				Description: cleanPath,
+			}
+
+			if p.Installed {
+				item.Label = "[Installed] " + label
+				installedImgs = append(installedImgs, item)
+			} else {
+				item.Label = "[Not Installed] " + label
+				uninstalledImgs = append(uninstalledImgs, item)
+			}
+		}
 	}
+
+	var finalImgs []OptionItem
+	if len(installedImgs) > 0 {
+		finalImgs = append(finalImgs, installedImgs...)
+	}
+	finalImgs = append(finalImgs, uninstalledImgs...)
+
+	if len(finalImgs) == 0 {
+		finalImgs = []OptionItem{
+			{Label: "Android 15.0 (API 35) Google APIs (x86_64)", Value: "system-images;android-35;google_apis;x86_64", Description: "API 35 Google APIs image"},
+			{Label: "Android 14.0 (API 34) Google APIs (x86_64)", Value: "system-images;android-34;google_apis;x86_64", Description: "API 34 Google APIs image"},
+		}
+	}
+
+	m.ImageOptions = finalImgs
 	m.ImageIndex = 0
 }
 
-// OpenConfirm sets up a confirmation dialog
-func (m *ModalState) OpenConfirm(title, message string, onConfirm func()) {
+// OpenConfirm shows a confirmation dialog
+func (m *ModalState) OpenConfirm(title string, message string, onConfirm func()) {
 	m.Type = ModalConfirm
 	m.Title = title
 	m.Message = message
-	m.ConfirmButtonIndex = 0 // default on "Yes"
 	m.ConfirmFunc = onConfirm
+	m.ConfirmButtonIndex = 0
 }
 
 // OpenOutputLog shows command output
-func (m *ModalState) OpenOutputLog(title string, initialLog string, isRunning bool) {
+func (m *ModalState) OpenOutputLog(title string, initialLog string, isRunning bool, isError bool) {
 	m.Type = ModalOutputLog
 	m.Title = title
 	m.OutputLog = initialLog
 	m.IsRunning = isRunning
+	m.IsError = isError
 }
 
 // OpenHelp displays keybindings
@@ -187,6 +307,7 @@ func (m *ModalState) Close() {
 	m.Type = ModalNone
 	m.OutputLog = ""
 	m.IsRunning = false
+	m.IsError = false
 }
 
 // SelectedSDKPackage returns the package string from the install modal
@@ -224,32 +345,34 @@ func (m *ModalState) View() string {
 		return ""
 	}
 
-	var body string
-
-	switch m.Type {
-	case ModalInstallSDK:
-		body = m.viewInstallSDK()
-	case ModalCreateAVD:
-		body = m.viewCreateAVD()
-	case ModalConfirm:
-		body = m.viewConfirm()
-	case ModalOutputLog:
-		body = m.viewOutputLog()
-	case ModalHelp:
-		body = m.viewHelp()
-	}
-
-	boxWidth := 72
+	boxWidth := config.ModalDefaultWidth
 	if m.Width-4 < boxWidth && m.Width > 20 {
 		boxWidth = m.Width - 4
 	}
 
+	var body string
+
+	switch m.Type {
+	case ModalInstallSDK:
+		body = m.viewInstallSDK(boxWidth)
+	case ModalCreateAVD:
+		body = m.viewCreateAVD(boxWidth)
+	case ModalConfirm:
+		body = m.viewConfirm(boxWidth)
+	case ModalOutputLog:
+		body = m.viewOutputLog(boxWidth)
+	case ModalHelp:
+		body = m.viewHelp(boxWidth)
+	}
+
 	return styles.ModalBox.
 		Width(boxWidth).
+		MaxWidth(boxWidth).
 		Render(body)
 }
 
-func (m *ModalState) viewInstallSDK() string {
+func (m *ModalState) viewInstallSDK(boxWidth int) string {
+	innerWidth := boxWidth - 6
 	categories := []string{"Platforms", "Build Tools", "System Images", "Essentials"}
 	var catHeaders []string
 
@@ -261,27 +384,40 @@ func (m *ModalState) viewInstallSDK() string {
 		}
 	}
 
-	tabBar := lipgloss.JoinHorizontal(lipgloss.Center, strings.Join(catHeaders, " "))
+	tabBar := lipgloss.JoinHorizontal(lipgloss.Center, strings.Join(catHeaders, "  "))
 
 	var optLines []string
 	if m.SDKCategoryIndex < len(m.SDKOptions) {
 		opts := m.SDKOptions[m.SDKCategoryIndex]
-		for i, opt := range opts {
-			radio := "○"
-			line := fmt.Sprintf("%-34s %s", opt.Label, styles.DescStyle.Render(opt.Description))
-			if i == m.SDKOptionIndex && m.FocusIndex == 0 {
-				radio = "●"
-				optLines = append(optLines, styles.SelectedItemStyle.Render(fmt.Sprintf(" %s %s", radio, line)))
-			} else {
-				optLines = append(optLines, styles.ItemStyle.Render(fmt.Sprintf(" %s %s", radio, line)))
+		labelWidth := 46
+		descWidth := max(innerWidth-labelWidth-8, 15)
+
+		if len(opts) == 0 {
+			optLines = append(optLines,
+				"",
+				styles.BadgeSuccess.Render("✓")+" "+styles.TextStyle.Render("All components in this category are already installed!"),
+				styles.DescStyle.Render("Use [Tab] to enter a custom package below, or [←/→] to browse other categories."),
+				"",
+			)
+		} else {
+			for i, opt := range opts {
+				radio := "○"
+				line := fmt.Sprintf("%-46s %s", styles.Truncate(opt.Label, labelWidth), styles.DescStyle.Render(styles.Truncate(opt.Description, descWidth)))
+				if i == m.SDKOptionIndex && m.FocusIndex == 0 {
+					radio = "●"
+					optLines = append(optLines, styles.SelectedItemStyle.Render(fmt.Sprintf(" %s %s", radio, line)))
+				} else {
+					optLines = append(optLines, styles.ItemStyle.Render(fmt.Sprintf(" %s %s", radio, line)))
+				}
 			}
 		}
 	}
 
-	customHeader := styles.DescStyle.Render("Or enter custom SDK package name:")
+	customHeader := styles.DescStyle.Render("Or enter custom SDK package name (e.g. system-images;android-35;google_apis;x86_64):")
 	if m.FocusIndex == 1 {
 		customHeader = styles.KeyStyle.Render("▶ Enter custom SDK package name:")
 	}
+	m.CustomInput.Width = max(innerWidth-4, 25)
 
 	return lipgloss.JoinVertical(lipgloss.Left,
 		styles.TitleStyle.Render(m.Title),
@@ -304,12 +440,15 @@ func (m *ModalState) viewInstallSDK() string {
 	)
 }
 
-func (m *ModalState) viewCreateAVD() string {
+func (m *ModalState) viewCreateAVD(boxWidth int) string {
+	innerWidth := boxWidth - 6
+
 	// Section 1: Name Input
 	nameLabel := styles.DescStyle.Render("1. AVD Name:")
 	if m.FocusIndex == 0 {
 		nameLabel = styles.KeyStyle.Render("▶ 1. AVD Name:")
 	}
+	m.AVDNameInput.Width = max(innerWidth-4, 25)
 
 	// Section 2: Device Profile Selector
 	devLabel := styles.DescStyle.Render("2. Hardware Device Profile:")
@@ -318,9 +457,11 @@ func (m *ModalState) viewCreateAVD() string {
 	}
 
 	var devLines []string
+	devLabelWidth := 26
+	devDescWidth := max(innerWidth-devLabelWidth-8, 15)
 	for i, d := range m.DeviceOptions {
 		radio := "○"
-		line := fmt.Sprintf("%-20s %s", d.Label, styles.DescStyle.Render(d.Description))
+		line := fmt.Sprintf("%-26s %s", styles.Truncate(d.Label, devLabelWidth), styles.DescStyle.Render(styles.Truncate(d.Description, devDescWidth)))
 		if i == m.DeviceIndex {
 			radio = "●"
 		}
@@ -338,9 +479,11 @@ func (m *ModalState) viewCreateAVD() string {
 	}
 
 	var imgLines []string
+	imgLabelWidth := 48
+	imgDescWidth := max(innerWidth-imgLabelWidth-8, 15)
 	for i, img := range m.ImageOptions {
 		radio := "○"
-		line := fmt.Sprintf("%-42s", img.Label)
+		line := fmt.Sprintf("%-48s %s", styles.Truncate(img.Label, imgLabelWidth), styles.DescStyle.Render(styles.Truncate(img.Description, imgDescWidth)))
 		if i == m.ImageIndex {
 			radio = "●"
 		}
@@ -351,6 +494,9 @@ func (m *ModalState) viewCreateAVD() string {
 		}
 	}
 
+	devLimit := min(len(devLines), 4)
+	imgLimit := min(len(imgLines), 4)
+
 	return lipgloss.JoinVertical(lipgloss.Left,
 		styles.TitleStyle.Render(m.Title),
 		styles.SubtitleStyle.Render("Configure your new Android Virtual Device:"),
@@ -359,10 +505,10 @@ func (m *ModalState) viewCreateAVD() string {
 		m.AVDNameInput.View(),
 		"",
 		devLabel,
-		strings.Join(devLines[:4], "\n"), // display top 4 devices
+		strings.Join(devLines[:devLimit], "\n"),
 		"",
 		imgLabel,
-		strings.Join(imgLines[:3], "\n"), // display top 3 images
+		strings.Join(imgLines[:imgLimit], "\n"),
 		"",
 		lipgloss.JoinHorizontal(lipgloss.Left,
 			styles.KeyStyle.Render("[Tab/Shift+Tab]"), styles.DescStyle.Render(" Switch Field  •  "),
@@ -373,7 +519,7 @@ func (m *ModalState) viewCreateAVD() string {
 	)
 }
 
-func (m *ModalState) viewConfirm() string {
+func (m *ModalState) viewConfirm(boxWidth int) string {
 	btnYes := " [ Yes, Proceed ] "
 	btnNo := " [ Cancel ] "
 
@@ -396,28 +542,59 @@ func (m *ModalState) viewConfirm() string {
 	)
 }
 
-func (m *ModalState) viewOutputLog() string {
+func (m *ModalState) viewOutputLog(boxWidth int) string {
 	status := ""
 	if m.IsRunning {
 		status = " " + m.Spinner.View() + " " + styles.DescStyle.Render("Executing command...")
+	} else if m.IsError {
+		status = " " + styles.BadgeDanger.Render(" Error ")
 	} else {
-		status = " " + styles.BadgeSuccess.Render("Finished")
+		status = " " + styles.BadgeSuccess.Render(" Finished ")
 	}
 
-	lines := strings.Split(m.OutputLog, "\n")
-	if len(lines) > 12 {
-		lines = lines[len(lines)-12:]
+	logWidth := max(boxWidth-8, 30)
+	innerWidth := logWidth - 4
+
+	// Sanitize output: replace \r\n and standalone \r with \n
+	raw := strings.ReplaceAll(m.OutputLog, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\r", "\n")
+
+	var processedLines []string
+	for _, l := range strings.Split(raw, "\n") {
+		clean := strings.TrimSpace(l)
+		if clean != "" {
+			processedLines = append(processedLines, styles.FitLine(clean, innerWidth))
+		}
 	}
 
-	logBox := lipgloss.NewStyle().
+	if len(processedLines) > 10 {
+		processedLines = processedLines[len(processedLines)-10:]
+	}
+
+	if len(processedLines) == 0 {
+		processedLines = append(processedLines, styles.DescStyle.Render("Operation finished with no output messages."))
+	}
+
+	logBoxStyle := lipgloss.NewStyle().
 		Background(styles.ColorHighlight).
 		Foreground(styles.ColorText).
 		Padding(1, 2).
-		Width(66).
-		Render(strings.Join(lines, "\n"))
+		Width(logWidth).
+		MaxWidth(logWidth)
+
+	if m.IsError {
+		logBoxStyle = logBoxStyle.Border(lipgloss.RoundedBorder()).BorderForeground(styles.ColorDanger)
+	}
+
+	logBox := logBoxStyle.Render(strings.Join(processedLines, "\n"))
+
+	titleRender := styles.TitleStyle.Render(m.Title)
+	if m.IsError {
+		titleRender = styles.DangerStyle.Bold(true).Render(m.Title)
+	}
 
 	return lipgloss.JoinVertical(lipgloss.Left,
-		lipgloss.JoinHorizontal(lipgloss.Center, styles.TitleStyle.Render(m.Title), status),
+		lipgloss.JoinHorizontal(lipgloss.Center, titleRender, status),
 		"",
 		logBox,
 		"",
@@ -427,7 +604,7 @@ func (m *ModalState) viewOutputLog() string {
 	)
 }
 
-func (m *ModalState) viewHelp() string {
+func (m *ModalState) viewHelp(boxWidth int) string {
 	return lipgloss.JoinVertical(lipgloss.Left,
 		styles.TitleStyle.Render("androidctl - Keybindings & Controls"),
 		"",

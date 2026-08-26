@@ -3,11 +3,12 @@ package app
 import (
 	"context"
 	"fmt"
-	"time"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/iampierrot/androidctl/internal/android"
+	"github.com/iampierrot/androidctl/internal/config"
 	"github.com/iampierrot/androidctl/internal/ui/components"
 )
 
@@ -49,7 +50,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		m.isSmall = (m.width < 96 || m.height < 28)
+		m.isSmall = (m.width < config.SmallWidthBreakpoint || m.height < config.SmallHeightBreakpoint)
 		m.updatePaneDimensions()
 
 	case QuickInitDoneMsg:
@@ -80,14 +81,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.modal.IsRunning = false
 		if msg.Err != nil {
 			m.statusBar.Notification = fmt.Sprintf("Error (%s): %v", msg.Action, msg.Err)
-			m.modal.OpenOutputLog("Command Error: "+msg.Action, msg.Output+"\nError: "+msg.Err.Error(), false)
+			out := msg.Output
+			if strings.TrimSpace(out) == "" {
+				out = fmt.Sprintf("Command failed: %v", msg.Err)
+			}
+			m.modal.OpenOutputLog("Command Error: "+msg.Action, out, false, true)
 		} else {
 			m.statusBar.Notification = fmt.Sprintf("Success: %s", msg.Action)
-			if msg.Output != "" {
-				m.modal.OpenOutputLog("Result: "+msg.Action, msg.Output, false)
-			} else {
-				m.modal.Close()
+			out := msg.Output
+			if strings.TrimSpace(out) == "" {
+				out = fmt.Sprintf("✓ %s completed successfully.", msg.Action)
 			}
+			m.modal.OpenOutputLog("Success: "+msg.Action, out, false, false)
 		}
 		cmds = append(cmds, m.quickInitCmd())
 
@@ -208,12 +213,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Action: Start Emulator / Launch AVD
 		case "s":
-			if m.activePane == PaneEmulator {
+			switch m.activePane {
+			case PaneEmulator:
 				if avd := m.emulatorPane.SelectedAVD(); avd != nil {
 					m.statusBar.Notification = fmt.Sprintf("Launching emulator for %s...", avd.Name)
 					return m, m.startEmulatorCmd(avd.Name, false, false)
 				}
-			} else if m.activePane == PaneAVD {
+			case PaneAVD:
 				if avd := m.avdPane.SelectedAVD(); avd != nil {
 					m.statusBar.Notification = fmt.Sprintf("Launching emulator for %s...", avd.Name)
 					return m, m.startEmulatorCmd(avd.Name, false, false)
@@ -251,19 +257,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, m.startEmulatorCmd(avd.Name, false, true)
 				}
 			case PaneAVD:
-				m.modal.OpenCreateAVD()
+				m.modal.OpenCreateAVD(m.sdkPane.Packages)
 				return m, nil
 			}
 
 		// Action: Open Interactive SDK Installer (android.exe)
 		case "i":
-			initVal := "platforms;android-35"
+			var selectedPkg *android.SDKPackage
 			if m.activePane == PaneSDK {
-				if pkg := m.sdkPane.SelectedPackage(); pkg != nil {
-					initVal = pkg.Path
-				}
+				selectedPkg = m.sdkPane.SelectedPackage()
 			}
-			m.modal.OpenInstallSDK(initVal)
+			m.modal.OpenInstallSDK(selectedPkg, m.sdkPane.Packages)
 			return m, nil
 
 		// Action: Update SDK
@@ -371,7 +375,7 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "enter":
 			pkg := m.modal.SelectedSDKPackage()
 			if pkg != "" {
-				m.modal.OpenOutputLog("Installing "+pkg+"", "Starting package installation...\nRunning android sdk install "+pkg, true)
+				m.modal.OpenOutputLog("Installing "+pkg, "Starting package installation...\nRunning android sdk install "+pkg, true, false)
 				return m, tea.Batch(
 					m.modal.Spinner.Tick,
 					m.installSDKCmd(pkg),
@@ -438,7 +442,7 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "enter":
 			name, img, profile := m.modal.SelectedAVDParams()
 			if name != "" {
-				m.modal.OpenOutputLog("Creating AVD "+name+" (avdmanager)", fmt.Sprintf("Creating virtual device with avdmanager...\nName: %s\nProfile: %s\nImage: %s", name, profile, img), true)
+				m.modal.OpenOutputLog("Creating AVD "+name+" (avdmanager)", fmt.Sprintf("Creating virtual device with avdmanager...\nName: %s\nProfile: %s\nImage: %s", name, profile, img), true, false)
 				return m, tea.Batch(
 					m.modal.Spinner.Tick,
 					m.createAVDCmd(name, img, profile),
@@ -490,7 +494,7 @@ func (m Model) executeConfirmAction() (tea.Model, tea.Cmd) {
 	case PaneAVD:
 		if avd := m.avdPane.SelectedAVD(); avd != nil {
 			name := avd.Name
-			m.modal.OpenOutputLog("Deleting AVD "+name, "Deleting device with avdmanager...", true)
+			m.modal.OpenOutputLog("Deleting AVD "+name, "Deleting device with avdmanager...", true, false)
 			return m, tea.Batch(
 				m.modal.Spinner.Tick,
 				m.deleteAVDCmd(name),
@@ -499,7 +503,7 @@ func (m Model) executeConfirmAction() (tea.Model, tea.Cmd) {
 	case PaneSDK:
 		if pkg := m.sdkPane.SelectedPackage(); pkg != nil {
 			pkgPath := pkg.Path
-			m.modal.OpenOutputLog("Removing SDK "+pkgPath, "Removing component with android...", true)
+			m.modal.OpenOutputLog("Removing SDK "+pkgPath, "Removing component with android...", true, false)
 			return m, tea.Batch(
 				m.modal.Spinner.Tick,
 				m.removeSDKCmd(pkgPath),
@@ -550,14 +554,8 @@ func (m *Model) updatePaneDimensions() {
 		m.avdPane.Height = paneHeight
 	} else {
 		// 2x2 Grid Mode
-		halfWidth := (m.width - 3) / 2
-		if halfWidth < 30 {
-			halfWidth = 30
-		}
-		halfHeight := (m.height - 6) / 2
-		if halfHeight < 8 {
-			halfHeight = 8
-		}
+		halfWidth := max((m.width-3)/2, 30)
+		halfHeight := max((m.height-6)/2, 8)
 
 		m.infoPane.Width = halfWidth
 		m.infoPane.Height = halfHeight
@@ -580,7 +578,7 @@ func (m *Model) updatePaneDimensions() {
 // Commands
 func (m Model) quickInitCmd() tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), config.TimeoutQuickInit)
 		defer cancel()
 
 		res := m.client.QuickInit(ctx)
@@ -597,7 +595,7 @@ func (m Model) quickInitCmd() tea.Cmd {
 
 func (m Model) fetchFullSDKCatalogCmd() tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), config.TimeoutRefresh)
 		defer cancel()
 
 		pkgs, err := m.client.ListSDKs(ctx)
@@ -621,7 +619,7 @@ func (m Model) startEmulatorCmd(avdName string, wipeData, coldBoot bool) tea.Cmd
 
 func (m Model) stopEmulatorCmd(serialOrName string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), config.TimeoutStopEmulator)
 		defer cancel()
 
 		err := m.client.StopEmulator(ctx, serialOrName)
@@ -635,7 +633,7 @@ func (m Model) stopEmulatorCmd(serialOrName string) tea.Cmd {
 
 func (m Model) installSDKCmd(pkg string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), config.TimeoutSDKInstall)
 		defer cancel()
 
 		out, err := m.client.InstallSDK(ctx, pkg)
@@ -649,7 +647,7 @@ func (m Model) installSDKCmd(pkg string) tea.Cmd {
 
 func (m Model) updateSDKCmd(pkg string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), config.TimeoutSDKUpdate)
 		defer cancel()
 
 		out, err := m.client.UpdateSDK(ctx, pkg)
@@ -663,7 +661,7 @@ func (m Model) updateSDKCmd(pkg string) tea.Cmd {
 
 func (m Model) removeSDKCmd(pkg string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), config.TimeoutSDKRemove)
 		defer cancel()
 
 		out, err := m.client.RemoveSDK(ctx, pkg)
@@ -677,7 +675,7 @@ func (m Model) removeSDKCmd(pkg string) tea.Cmd {
 
 func (m Model) createAVDCmd(name, img, profile string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), config.TimeoutAVDCreate)
 		defer cancel()
 
 		out, err := m.client.CreateAVD(ctx, name, img, profile)
@@ -691,7 +689,7 @@ func (m Model) createAVDCmd(name, img, profile string) tea.Cmd {
 
 func (m Model) deleteAVDCmd(name string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), config.TimeoutAVDDelete)
 		defer cancel()
 
 		out, err := m.client.DeleteAVD(ctx, name)

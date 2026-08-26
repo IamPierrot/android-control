@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/iampierrot/androidctl/internal/config"
 )
 
 // ProgressCallback provides download progress updates
@@ -35,7 +37,7 @@ func DownloadAndroidCLI(ctx context.Context, sdkPath string, cb ProgressCallback
 	req.Header.Set("User-Agent", "androidctl/1.0 ("+runtime.GOOS+"; "+runtime.GOARCH+")")
 
 	client := &http.Client{
-		Timeout: 5 * time.Minute,
+		Timeout: config.TimeoutHTTPDownload,
 	}
 
 	resp, err := client.Do(req)

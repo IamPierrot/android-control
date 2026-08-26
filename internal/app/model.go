@@ -4,26 +4,27 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/iampierrot/androidctl/internal/android"
+	"github.com/iampierrot/androidctl/internal/config"
 	"github.com/iampierrot/androidctl/internal/ui/components"
 	"github.com/iampierrot/androidctl/internal/ui/styles"
 )
 
-// AppState defines the screen state (Loading vs Dashboard)
-type AppState int
+// AppState re-exports top-level screen state from config
+type AppState = config.AppState
 
 const (
-	StateLoading AppState = iota
-	StateDashboard
+	StateLoading   = config.StateLoading
+	StateDashboard = config.StateDashboard
 )
 
-// PaneID identifies the active quadrant
-type PaneID int
+// PaneID re-exports active quadrant identifier from config
+type PaneID = config.PaneID
 
 const (
-	PaneInfo PaneID = iota // [1] Info & Environment
-	PaneSDK                // [2] SDK Manager
-	PaneEmulator           // [3] Emulator Manager
-	PaneAVD                // [4] AVD Manager
+	PaneInfo     = config.PaneInfo
+	PaneSDK      = config.PaneSDK
+	PaneEmulator = config.PaneEmulator
+	PaneAVD      = config.PaneAVD
 )
 
 // Model is the root state for androidctl TUI

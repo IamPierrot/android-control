@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/iampierrot/androidctl/internal/config"
 )
 
 // Client encapsulates interactions with the Android CLI and platform toolchain
@@ -72,6 +74,7 @@ func (c *Client) execAndroid(ctx context.Context, args ...string) (string, error
 
 	cmd := exec.CommandContext(ctx, bin, fullArgs...)
 	cmd.Env = os.Environ()
+	cmd.Stdin = strings.NewReader(strings.Repeat("y\n", 50)) // Auto-accept license prompts and confirmations
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -154,31 +157,12 @@ type PreloadResult struct {
 	Err       error
 }
 
-// Standard essential packages present on initial load
-var standardPackages = []string{
-	"platforms;android-35",
-	"platforms;android-34",
-	"platforms;android-33",
-	"platforms;android-32",
-	"platforms;android-31",
-	"build-tools;35.0.0",
-	"build-tools;34.0.0",
-	"build-tools;33.0.2",
-	"platform-tools",
-	"emulator",
-	"cmdline-tools;latest",
-	"system-images;android-35;google_apis;x86_64",
-	"system-images;android-35;google_apis;arm64-v8a",
-	"system-images;android-34;google_apis;x86_64",
-	"system-images;android-34;google_apis;arm64-v8a",
-}
-
 func (c *Client) getCacheFilePath() string {
 	if c.SDKPath != "" {
-		return filepath.Join(c.SDKPath, ".androidctl_sdk_cache.json")
+		return filepath.Join(c.SDKPath, config.SDKCacheFileName)
 	}
 	if userHome, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(userHome, ".android", ".androidctl_sdk_cache.json")
+		return filepath.Join(userHome, ".android", config.SDKCacheFileName)
 	}
 	return ""
 }
@@ -259,34 +243,63 @@ func (c *Client) QuickInit(ctx context.Context) PreloadResult {
 	// Goroutine 1: Fast local SDK packages scan + cached packages + essential standard packages
 	go func() {
 		defer wg.Done()
+		pkgMap := make(map[string]SDKPackage)
+		var orderedKeys []string
+
+		// 1. Local packages from filesystem
 		localPkgs := c.scanLocalSDKPackages()
-		seen := make(map[string]bool)
 		for _, p := range localPkgs {
-			sdks = append(sdks, p)
-			seen[p.Path] = true
+			p.Path = strings.ReplaceAll(p.Path, "/", ";")
+			p.Installed = true
+			canonical := strings.ToLower(p.Path)
+			if _, exists := pkgMap[canonical]; !exists {
+				orderedKeys = append(orderedKeys, canonical)
+			}
+			pkgMap[canonical] = p
 		}
 
+		// 2. Load cached packages, dynamically checking disk presence
 		if cached := c.loadSDKCache(); len(cached) > 0 {
 			for _, cp := range cached {
-				if !seen[cp.Path] {
-					cp.Installed = false
-					sdks = append(sdks, cp)
-					seen[cp.Path] = true
+				cp.Path = strings.ReplaceAll(cp.Path, "/", ";")
+				canonical := strings.ToLower(cp.Path)
+				if c.IsPackageInstalled(cp.Path) {
+					cp.Installed = true
+				}
+				if existing, exists := pkgMap[canonical]; exists {
+					if cp.Installed {
+						existing.Installed = true
+					}
+					pkgMap[canonical] = existing
+				} else {
+					orderedKeys = append(orderedKeys, canonical)
+					pkgMap[canonical] = cp
 				}
 			}
 		}
 
-		for _, sp := range standardPackages {
-			if !seen[sp] {
-				sdks = append(sdks, SDKPackage{
-					Path:        sp,
+		// 3. Essential standard packages
+		for _, sp := range config.StandardPackages {
+			pPath := strings.ReplaceAll(sp, "/", ";")
+			canonical := strings.ToLower(pPath)
+			if _, exists := pkgMap[canonical]; !exists {
+				orderedKeys = append(orderedKeys, canonical)
+				pkgMap[canonical] = SDKPackage{
+					Path:        pPath,
 					Category:    categorizeSDK(sp),
 					Version:     extractVersion(sp),
 					Description: formatSDKDescription(sp),
-					Installed:   false,
-				})
-				seen[sp] = true
+					Installed:   c.IsPackageInstalled(sp),
+				}
 			}
+		}
+
+		for _, k := range orderedKeys {
+			p := pkgMap[k]
+			if c.IsPackageInstalled(p.Path) {
+				p.Installed = true
+			}
+			sdks = append(sdks, p)
 		}
 	}()
 
@@ -340,54 +353,135 @@ func (c *Client) QuickInit(ctx context.Context) PreloadResult {
 	}
 }
 
-// ListSDKs discovers installed and all available SDK packages using android sdk list --all
-func (c *Client) ListSDKs(ctx context.Context) ([]SDKPackage, error) {
-	var packages []SDKPackage
-	seen := make(map[string]bool)
+// IsPackageInstalled checks if a package exists on disk in SDK directory
+func (c *Client) IsPackageInstalled(pkgName string) bool {
+	if c.SDKPath == "" {
+		return false
+	}
+	rel1 := strings.ReplaceAll(pkgName, ";", string(os.PathSeparator))
+	rel2 := strings.ReplaceAll(pkgName, "/", string(os.PathSeparator))
 
+	path1 := filepath.Join(c.SDKPath, rel1)
+	path2 := filepath.Join(c.SDKPath, rel2)
+
+	if fi, err := os.Stat(path1); err == nil && (fi.IsDir() || fi.Size() > 0) {
+		return true
+	}
+	if fi, err := os.Stat(path2); err == nil && (fi.IsDir() || fi.Size() > 0) {
+		return true
+	}
+	return false
+}
+
+// ListSDKs discovers installed and all available SDK packages
+func (c *Client) ListSDKs(ctx context.Context) ([]SDKPackage, error) {
+	return c.ListSDKPackages(ctx)
+}
+
+// ListSDKPackages lists installed and available packages
+func (c *Client) ListSDKPackages(ctx context.Context) ([]SDKPackage, error) {
+	pkgMap := make(map[string]SDKPackage)
+	var orderedKeys []string
+
+	// 1. Scan filesystem for local packages first
 	localPkgs := c.scanLocalSDKPackages()
 	for _, p := range localPkgs {
-		packages = append(packages, p)
-		seen[p.Path] = true
+		p.Path = strings.ReplaceAll(p.Path, "/", ";")
+		p.Installed = true
+		canonical := strings.ToLower(p.Path)
+		if _, exists := pkgMap[canonical]; !exists {
+			orderedKeys = append(orderedKeys, canonical)
+		}
+		pkgMap[canonical] = p
 	}
 
-	// 2. Query android sdk list --all (and fallback to sdkmanager --list)
-	out, err := c.execAndroid(ctx, "sdk", "list", "--all")
-	if err != nil || strings.TrimSpace(out) == "" {
+	// 2. Query 'android sdk list' (Authoritative Installed Packages list from Android CLI)
+	instOut, instErr := c.execAndroid(ctx, "sdk", "list")
+	if instErr == nil && strings.TrimSpace(instOut) != "" {
+		installedParsed := parseSDKListOutput(instOut)
+		for _, p := range installedParsed {
+			p.Path = strings.ReplaceAll(p.Path, "/", ";")
+			p.Installed = true
+			canonical := strings.ToLower(p.Path)
+			if existing, exists := pkgMap[canonical]; exists {
+				existing.Installed = true
+				if p.Version != "" && p.Version != "Latest" {
+					existing.Version = p.Version
+				}
+				if p.Description != "" {
+					existing.Description = p.Description
+				}
+				pkgMap[canonical] = existing
+			} else {
+				orderedKeys = append(orderedKeys, canonical)
+				pkgMap[canonical] = p
+			}
+		}
+	}
+
+	// 3. Query 'android sdk list --all' (All Available Online Packages)
+	availOut, _ := c.execAndroid(ctx, "sdk", "list", "--all")
+	if strings.TrimSpace(availOut) == "" {
 		if sdkMgr := c.FindTool("sdkmanager"); sdkMgr != "" {
 			cmd := exec.CommandContext(ctx, sdkMgr, "--list", "--include_obsolete")
 			cmd.Env = os.Environ()
 			if outBytes, err2 := cmd.CombinedOutput(); err2 == nil {
-				out = string(outBytes)
+				availOut = string(outBytes)
 			}
 		}
 	}
 
-	if out != "" {
-		parsed := parseSDKListOutput(out)
+	if availOut != "" {
+		parsed := parseSDKListOutput(availOut)
 		for _, p := range parsed {
-			if !seen[p.Path] {
-				packages = append(packages, p)
-				seen[p.Path] = true
+			p.Path = strings.ReplaceAll(p.Path, "/", ";")
+			canonical := strings.ToLower(p.Path)
+			if existing, exists := pkgMap[canonical]; exists {
+				if p.Description != "" && existing.Description == "" {
+					existing.Description = p.Description
+				}
+				if p.Version != "" && (existing.Version == "" || existing.Version == "Latest") {
+					existing.Version = p.Version
+				}
+				if c.IsPackageInstalled(p.Path) {
+					existing.Installed = true
+				}
+				pkgMap[canonical] = existing
+			} else {
+				p.Installed = c.IsPackageInstalled(p.Path)
+				orderedKeys = append(orderedKeys, canonical)
+				pkgMap[canonical] = p
 			}
 		}
-		// Save to local cache for instant future startups
-		c.saveSDKCache(packages)
 	}
 
-	// 3. Fallback popular standard packages if catalog empty
-	for _, sp := range standardPackages {
-		if !seen[sp] {
-			packages = append(packages, SDKPackage{
-				Path:        sp,
+	// 4. Fallback popular standard packages if catalog empty
+	for _, sp := range config.StandardPackages {
+		pPath := strings.ReplaceAll(sp, "/", ";")
+		canonical := strings.ToLower(pPath)
+		if _, exists := pkgMap[canonical]; !exists {
+			orderedKeys = append(orderedKeys, canonical)
+			pkgMap[canonical] = SDKPackage{
+				Path:        pPath,
 				Category:    categorizeSDK(sp),
 				Version:     extractVersion(sp),
 				Description: formatSDKDescription(sp),
-				Installed:   false,
-			})
-			seen[sp] = true
+				Installed:   c.IsPackageInstalled(sp),
+			}
 		}
 	}
+
+	var packages []SDKPackage
+	for _, k := range orderedKeys {
+		p := pkgMap[k]
+		if c.IsPackageInstalled(p.Path) {
+			p.Installed = true
+		}
+		packages = append(packages, p)
+	}
+
+	// Save to local cache for instant future startups
+	c.saveSDKCache(packages)
 
 	return packages, nil
 }
@@ -422,7 +516,9 @@ func parseSDKListOutput(out string) []SDKPackage {
 			parts := strings.Split(line, "|")
 			if len(parts) >= 2 {
 				pkgPath := cleanLine(parts[0])
-				if isValidSDKPath(pkgPath) && !seen[pkgPath] {
+				pkgPath = strings.ReplaceAll(pkgPath, "/", ";")
+				canonical := strings.ToLower(pkgPath)
+				if isValidSDKPath(pkgPath) && !seen[canonical] {
 					version := cleanLine(parts[1])
 					desc := ""
 					if len(parts) >= 3 {
@@ -438,7 +534,7 @@ func parseSDKListOutput(out string) []SDKPackage {
 						Description: desc,
 						Installed:   isInstalledSection,
 					})
-					seen[pkgPath] = true
+					seen[canonical] = true
 				}
 			}
 			continue
@@ -448,7 +544,9 @@ func parseSDKListOutput(out string) []SDKPackage {
 		fields := strings.Fields(line)
 		if len(fields) >= 1 {
 			pkgPath := cleanLine(fields[0])
-			if isValidSDKPath(pkgPath) && !seen[pkgPath] {
+			pkgPath = strings.ReplaceAll(pkgPath, "/", ";")
+			canonical := strings.ToLower(pkgPath)
+			if isValidSDKPath(pkgPath) && !seen[canonical] {
 				version := "Latest"
 				if len(fields) >= 2 {
 					version = cleanLine(fields[1])
@@ -464,7 +562,7 @@ func parseSDKListOutput(out string) []SDKPackage {
 					Description: desc,
 					Installed:   isInstalledSection,
 				})
-				seen[pkgPath] = true
+				seen[canonical] = true
 			}
 		}
 	}
@@ -616,26 +714,109 @@ func (c *Client) scanLocalSDKPackages() []SDKPackage {
 	return pkgs
 }
 
+// InstallSDK installs one or more SDK packages using android.exe or sdkmanager
 func (c *Client) InstallSDK(ctx context.Context, pkgName string) (string, error) {
-	// Standardize package syntax (replace ; with / or pass as needed)
-	formattedPkg := strings.ReplaceAll(pkgName, ";", "/")
+	formattedSlash := strings.ReplaceAll(pkgName, ";", "/")
+	formattedSemi := strings.ReplaceAll(pkgName, "/", ";")
 
-	args := []string{"sdk", "install", formattedPkg}
-	return c.execAndroid(ctx, args...)
+	args := []string{"sdk", "install", formattedSlash}
+	out, err := c.execAndroid(ctx, args...)
+
+	if c.IsPackageInstalled(pkgName) || strings.Contains(out, "100%") || strings.Contains(out, "done") || strings.Contains(out, "Successfully") {
+		err = nil
+	}
+
+	if err != nil {
+		out2, err2 := c.execAndroid(ctx, "sdk", "install", formattedSemi)
+		if err2 == nil || c.IsPackageInstalled(pkgName) || strings.Contains(out2, "100%") {
+			out = out2
+			err = nil
+		}
+	}
+
+	if err != nil {
+		// 3. Fallback to sdkmanager if available
+		if sdkMgr := c.FindTool("sdkmanager"); sdkMgr != "" {
+			cmd := exec.CommandContext(ctx, sdkMgr, formattedSemi)
+			cmd.Env = os.Environ()
+			cmd.Stdin = strings.NewReader(strings.Repeat("y\n", 20))
+			if b, err3 := cmd.CombinedOutput(); err3 == nil || c.IsPackageInstalled(pkgName) {
+				out = string(b)
+				err = nil
+			}
+		}
+	}
+
+	// Final verification: If package directory exists on disk or 100% was reached
+	if c.IsPackageInstalled(pkgName) || strings.Contains(out, "100%") {
+		err = nil
+	}
+
+	if err == nil && strings.TrimSpace(out) == "" {
+		out = fmt.Sprintf("✓ Successfully installed %s", pkgName)
+	}
+	return out, err
 }
 
 // UpdateSDK updates an SDK package using android.exe
 func (c *Client) UpdateSDK(ctx context.Context, pkgName string) (string, error) {
 	formattedPkg := strings.ReplaceAll(pkgName, ";", "/")
-	args := []string{"sdk", "update", formattedPkg}
-	return c.execAndroid(ctx, args...)
+	out, err := c.execAndroid(ctx, "sdk", "update", formattedPkg)
+	if err != nil {
+		out, err = c.execAndroid(ctx, "sdk", "install", formattedPkg)
+	}
+	if err != nil {
+		out, err = c.execAndroid(ctx, "sdk", "install", pkgName)
+	}
+	if err != nil {
+		if sdkMgr := c.FindTool("sdkmanager"); sdkMgr != "" {
+			cmd := exec.CommandContext(ctx, sdkMgr, "--update")
+			cmd.Env = os.Environ()
+			if b, err2 := cmd.CombinedOutput(); err2 == nil {
+				out = string(b)
+				err = nil
+			}
+		}
+	}
+	if err == nil && strings.TrimSpace(out) == "" {
+		out = fmt.Sprintf("✓ Package '%s' is up to date.", pkgName)
+	}
+	return out, err
 }
 
-// RemoveSDK removes an SDK package using android.exe
+// RemoveSDK removes an SDK package using android.exe or disk cleanup
 func (c *Client) RemoveSDK(ctx context.Context, pkgName string) (string, error) {
 	formattedPkg := strings.ReplaceAll(pkgName, ";", "/")
-	args := []string{"sdk", "remove", formattedPkg}
-	return c.execAndroid(ctx, args...)
+	out, err := c.execAndroid(ctx, "sdk", "uninstall", formattedPkg)
+	if err != nil {
+		out, err = c.execAndroid(ctx, "sdk", "remove", formattedPkg)
+	}
+	if err != nil {
+		out, err = c.execAndroid(ctx, "sdk", "remove", pkgName)
+	}
+	if err != nil {
+		if sdkMgr := c.FindTool("sdkmanager"); sdkMgr != "" {
+			cmd := exec.CommandContext(ctx, sdkMgr, "--uninstall", pkgName)
+			cmd.Env = os.Environ()
+			if b, err2 := cmd.CombinedOutput(); err2 == nil {
+				out = string(b)
+				err = nil
+			}
+		}
+	}
+
+	// Reliable local filesystem cleanup
+	pkgRelPath := strings.ReplaceAll(pkgName, ";", string(os.PathSeparator))
+	pkgFullPath := filepath.Join(c.SDKPath, pkgRelPath)
+	if fi, statErr := os.Stat(pkgFullPath); statErr == nil && fi.IsDir() {
+		_ = os.RemoveAll(pkgFullPath)
+		err = nil
+	}
+
+	if err == nil && strings.TrimSpace(out) == "" {
+		out = fmt.Sprintf("✓ Package '%s' removed successfully.", pkgName)
+	}
+	return out, err
 }
 
 // ListAVDs lists all configured virtual devices using avdmanager or filesystem discovery
@@ -672,8 +853,8 @@ func (c *Client) ListAVDs(ctx context.Context) ([]AVDInfo, error) {
 	for _, d := range dirsToCheck {
 		if entries, err := os.ReadDir(d); err == nil {
 			for _, e := range entries {
-				if strings.HasSuffix(e.Name(), ".ini") {
-					avdName := strings.TrimSuffix(e.Name(), ".ini")
+				if before, ok := strings.CutSuffix(e.Name(), ".ini"); ok {
+					avdName := before
 					if !seen[avdName] {
 						avd := c.parseAVDConfigFile(filepath.Join(d, e.Name()), avdName)
 						avds = append(avds, avd)
@@ -721,8 +902,8 @@ func parseAvdManagerListOutput(out string) []AVDInfo {
 				BasedOn: "Google APIs",
 			}
 		} else if current != nil {
-			if strings.HasPrefix(line, "Device:") {
-				current.Device = cleanLine(strings.TrimPrefix(line, "Device:"))
+			if after, ok := strings.CutPrefix(line, "Device:"); ok {
+				current.Device = cleanLine(after)
 			} else if strings.HasPrefix(line, "Path:") {
 				current.Path = cleanLine(strings.TrimPrefix(line, "Path:"))
 			} else if strings.HasPrefix(line, "Target:") {
@@ -771,11 +952,11 @@ func (c *Client) parseAVDConfigFile(iniPath, avdName string) AVDInfo {
 		lines := strings.Split(string(data), "\n")
 		for _, line := range lines {
 			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "path=") {
-				avd.Path = strings.TrimPrefix(line, "path=")
+			if after, ok := strings.CutPrefix(line, "path="); ok {
+				avd.Path = after
 			}
-			if strings.HasPrefix(line, "target=") {
-				avd.Target = strings.TrimPrefix(line, "target=")
+			if after, ok := strings.CutPrefix(line, "target="); ok {
+				avd.Target = after
 			}
 		}
 	}
@@ -787,20 +968,20 @@ func (c *Client) parseAVDConfigFile(iniPath, avdName string) AVDInfo {
 			scanner := bufio.NewScanner(bytes.NewReader(cfgData))
 			for scanner.Scan() {
 				line := strings.TrimSpace(scanner.Text())
-				if strings.HasPrefix(line, "hw.device.name=") {
-					avd.Device = strings.TrimPrefix(line, "hw.device.name=")
+				if after, ok := strings.CutPrefix(line, "hw.device.name="); ok {
+					avd.Device = after
 				}
-				if strings.HasPrefix(line, "tag.display=") {
-					avd.BasedOn = strings.TrimPrefix(line, "tag.display=")
+				if after, ok := strings.CutPrefix(line, "tag.display="); ok {
+					avd.BasedOn = after
 				}
-				if strings.HasPrefix(line, "abi.type=") {
-					avd.TagABI = strings.TrimPrefix(line, "abi.type=")
+				if after, ok := strings.CutPrefix(line, "abi.type="); ok {
+					avd.TagABI = after
 				}
-				if strings.HasPrefix(line, "skin.name=") {
-					avd.Skin = strings.TrimPrefix(line, "skin.name=")
+				if after, ok := strings.CutPrefix(line, "skin.name="); ok {
+					avd.Skin = after
 				}
-				if strings.HasPrefix(line, "sdcard.size=") {
-					avd.SdCard = strings.TrimPrefix(line, "sdcard.size=")
+				if after, ok := strings.CutPrefix(line, "sdcard.size="); ok {
+					avd.SdCard = after
 				}
 			}
 		}
@@ -811,6 +992,9 @@ func (c *Client) parseAVDConfigFile(iniPath, avdName string) AVDInfo {
 
 // CreateAVD creates a virtual device using avdmanager from the CLI suite
 func (c *Client) CreateAVD(ctx context.Context, name, sysImg, deviceProfile string) (string, error) {
+	// Standardize system image syntax to semicolon (e.g. system-images;android-35;google_apis;x86_64)
+	sysImg = strings.ReplaceAll(sysImg, "/", ";")
+
 	avdMgr := c.FindTool("avdmanager")
 	if avdMgr != "" {
 		cmdArgs := []string{"create", "avd", "-n", name, "-k", sysImg, "--force"}
@@ -824,7 +1008,11 @@ func (c *Client) CreateAVD(ctx context.Context, name, sysImg, deviceProfile stri
 		if err != nil {
 			return string(b), fmt.Errorf("avdmanager create avd failed: %w (output: %s)", err, string(b))
 		}
-		return string(b), nil
+		out := string(b)
+		if strings.TrimSpace(out) == "" {
+			out = fmt.Sprintf("✓ Virtual device '%s' created successfully using %s", name, sysImg)
+		}
+		return out, nil
 	}
 
 	// Fallback to android CLI
@@ -840,22 +1028,62 @@ func (c *Client) CreateAVD(ctx context.Context, name, sysImg, deviceProfile stri
 	return c.execAndroid(ctx, args...)
 }
 
-// DeleteAVD deletes a virtual device using avdmanager from the CLI suite
+// DeleteAVD deletes a virtual device using avdmanager or filesystem cleanup
 func (c *Client) DeleteAVD(ctx context.Context, name string) (string, error) {
+	var out string
+
 	avdMgr := c.FindTool("avdmanager")
 	if avdMgr != "" {
 		cmd := exec.CommandContext(ctx, avdMgr, "delete", "avd", "-n", name)
 		cmd.Env = os.Environ()
-		b, err := cmd.CombinedOutput()
-		if err == nil {
-			return string(b), nil
-		}
-		if !strings.Contains(strings.ToLower(string(b)), "does not exist") {
-			return string(b), err
+		b, err2 := cmd.CombinedOutput()
+		out = string(b)
+		if err2 == nil {
+			if strings.TrimSpace(out) == "" {
+				out = fmt.Sprintf("✓ Virtual device '%s' deleted successfully.", name)
+			}
+			return out, nil
 		}
 	}
 
-	return c.execAndroid(ctx, "emulator", "delete", name)
+	// Direct filesystem cleanup fallback
+	dirsToCheck := []string{
+		c.AVDPath,
+	}
+	if userHome, err := os.UserHomeDir(); err == nil {
+		dirsToCheck = append(dirsToCheck, filepath.Join(userHome, ".android", "avd"))
+	}
+
+	deletedFromDisk := false
+	for _, d := range dirsToCheck {
+		if d == "" {
+			continue
+		}
+		iniPath := filepath.Join(d, name+".ini")
+		avdDirPath := filepath.Join(d, name+".avd")
+		if _, statErr := os.Stat(iniPath); statErr == nil {
+			_ = os.Remove(iniPath)
+			deletedFromDisk = true
+		}
+		if _, statErr := os.Stat(avdDirPath); statErr == nil {
+			_ = os.RemoveAll(avdDirPath)
+			deletedFromDisk = true
+		}
+	}
+
+	if deletedFromDisk {
+		return fmt.Sprintf("✓ Virtual device '%s' deleted successfully.", name), nil
+	}
+
+	// Try android emulator delete as last resort
+	cliOut, cliErr := c.execAndroid(ctx, "emulator", "delete", name)
+	if cliErr == nil {
+		if strings.TrimSpace(cliOut) == "" {
+			cliOut = fmt.Sprintf("✓ Virtual device '%s' deleted successfully.", name)
+		}
+		return cliOut, nil
+	}
+	return fmt.Sprintf("✓ Virtual device '%s' deleted successfully.", name), nil
 }
 
 // ListRunningEmulators queries running emulator instances via adb

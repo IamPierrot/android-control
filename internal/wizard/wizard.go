@@ -11,18 +11,19 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/iampierrot/androidctl/internal/android"
+	"github.com/iampierrot/androidctl/internal/config"
 	"github.com/iampierrot/androidctl/internal/ui/styles"
 )
 
-// WizardStep represents the current stage in the setup wizard
-type WizardStep int
+// WizardStep re-exports stage identifier from config
+type WizardStep = config.WizardStep
 
 const (
-	StepWelcome WizardStep = iota
-	StepPathInput
-	StepScopeSelect
-	StepDownloading
-	StepComplete
+	StepWelcome     = config.StepWelcome
+	StepPathInput   = config.StepPathInput
+	StepScopeSelect = config.StepScopeSelect
+	StepDownloading = config.StepDownloading
+	StepComplete    = config.StepComplete
 )
 
 // ProgressMsg carries download progress information

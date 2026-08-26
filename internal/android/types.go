@@ -1,6 +1,10 @@
 package android
 
-import "time"
+import (
+	"time"
+
+	"github.com/iampierrot/androidctl/internal/config"
+)
 
 // OSInfo holds detected operating system information
 type OSInfo struct {
@@ -24,17 +28,17 @@ type EnvConfig struct {
 	IsConfigured   bool   `json:"is_configured"`
 }
 
-// SDKPackageCategory defines categories of SDK components
-type SDKPackageCategory string
+// SDKPackageCategory re-exports category definition from config package
+type SDKPackageCategory = config.SDKPackageCategory
 
 const (
-	CategoryPlatform      SDKPackageCategory = "Platforms"
-	CategoryBuildTools    SDKPackageCategory = "Build Tools"
-	CategoryPlatformTools SDKPackageCategory = "Platform Tools"
-	CategorySystemImage   SDKPackageCategory = "System Images"
-	CategoryCmdlineTools  SDKPackageCategory = "Cmdline Tools"
-	CategoryEmulator      SDKPackageCategory = "Emulator"
-	CategoryOther         SDKPackageCategory = "Other"
+	CategoryPlatform      = config.CategoryPlatform
+	CategoryBuildTools    = config.CategoryBuildTools
+	CategoryPlatformTools = config.CategoryPlatformTools
+	CategorySystemImage   = config.CategorySystemImage
+	CategoryCmdlineTools  = config.CategoryCmdlineTools
+	CategoryEmulator      = config.CategoryEmulator
+	CategoryOther         = config.CategoryOther
 )
 
 // SDKPackage represents an Android SDK package/component
@@ -58,36 +62,36 @@ type AVDInfo struct {
 	Path       string `json:"path"`        // Absolute path to .avd folder
 	Skin       string `json:"skin"`        // "1080x2400"
 	SdCard     string `json:"sd_card"`     // "512M"
-	IsRunning  bool   `json:"is_running"`  // true if currently active emulator
-	SerialPort string `json:"serial_port"` // "emulator-5554"
+	IsRunning  bool   `json:"is_running"`  // true if active in emulator process
+	SerialPort string `json:"serial_port"` // "emulator-5554" if running
 }
 
-// EmulatorInstance represents a running emulator device
+// EmulatorInstance represents a running emulator process
 type EmulatorInstance struct {
-	Serial     string    `json:"serial"`      // "emulator-5554"
-	AVDName    string    `json:"avd_name"`    // "Pixel_7_API_34"
-	Port       int       `json:"port"`        // 5554
-	State      string    `json:"state"`       // "device", "offline", "bootloader"
-	Pid        int       `json:"pid"`         // process ID if started by us
-	LaunchedAt time.Time `json:"launched_at"` // when it was started
+	Serial  string    `json:"serial"`   // "emulator-5554"
+	AVDName string    `json:"avd_name"` // "Pixel_7_API_34"
+	Port    int       `json:"port"`     // 5554
+	Pid     int       `json:"pid"`
+	State   string    `json:"state"` // "device", "offline", "bootloader"
+	Started time.Time `json:"started"`
 }
 
-// SystemInfo aggregates system and Android environment details for display
+// SystemInfo aggregates environment and system metrics for UI display
 type SystemInfo struct {
-	OS             string `json:"os"`
-	Arch           string `json:"arch"`
-	AndroidHome    string `json:"android_home"`
-	AndroidAvdHome string `json:"android_avd_home"`
-	AndroidSdkHome string `json:"android_sdk_home"`
-	AndroidSdkRoot string `json:"android_sdk_root"`
-	InstallPath    string `json:"install_path"`
-	InstallScope   string `json:"install_scope"` // "Local (User)" or "Global (System)"
-	AndroidCliPath string `json:"android_cli_path"`
-	AndroidCliVer  string `json:"android_cli_ver"`
-	JavaHome       string `json:"java_home"`
-	JavaVersion    string `json:"java_version"`
-	InstalledSDKs  int    `json:"installed_sdks"`
-	TotalAVDs      int    `json:"total_avds"`
-	ActiveEmus     int    `json:"active_emus"`
-	DiskUsage      string `json:"disk_usage"`
+	OS             string
+	Arch           string
+	InstallPath    string
+	InstallScope   string
+	AndroidHome    string
+	AndroidAvdHome string
+	AndroidSdkHome string
+	AndroidSdkRoot string
+	AndroidCliPath string
+	AndroidCliVer  string
+	JavaHome       string
+	JavaVersion    string
+	DiskUsage      string
+	InstalledSDKs  int
+	TotalAVDs      int
+	ActiveEmus     int
 }
