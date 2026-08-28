@@ -57,9 +57,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// 1. Instant local population (<20ms)
 		m.emulatorPane.Emulators = msg.Emulators
 		m.emulatorPane.AVDs = msg.AVDs
-		m.avdPane.AVDs = msg.AVDs
 		m.sdkPane.SetPackages(msg.SDKs)
 		m.sdkPane.IsSyncing = true
+		m.presetPane.Packages = m.sdkPane.Packages
 		m.infoPane.Info = msg.Info
 		m.statusBar.Notification = "System ready. Syncing full catalog in background..."
 
@@ -74,6 +74,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sdkPane.IsSyncing = false
 		if msg.Err == nil && len(msg.Packages) > 0 {
 			m.sdkPane.SetPackages(msg.Packages)
+			m.presetPane.Packages = m.sdkPane.Packages
 			m.statusBar.Notification = fmt.Sprintf("Catalog synced: %d SDK packages available", len(msg.Packages))
 		}
 
@@ -157,12 +158,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 
 		case "3":
-			m.activePane = PaneEmulator
+			m.activePane = PaneDevice
 			m.updateActivePaneFocus()
 			return m, nil
 
 		case "4":
-			m.activePane = PaneAVD
+			m.activePane = PanePreset
 			m.updateActivePaneFocus()
 			return m, nil
 
@@ -180,10 +181,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case PaneInfo:
 			case PaneSDK:
 				m.sdkPane.Prev()
-			case PaneEmulator:
+			case PaneDevice:
 				m.emulatorPane.Prev()
-			case PaneAVD:
-				m.avdPane.Prev()
+			case PanePreset:
+				m.presetPane.Prev()
 			}
 			return m, nil
 
@@ -192,10 +193,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case PaneInfo:
 			case PaneSDK:
 				m.sdkPane.Next()
-			case PaneEmulator:
+			case PaneDevice:
 				m.emulatorPane.Next()
-			case PaneAVD:
-				m.avdPane.Next()
+			case PanePreset:
+				m.presetPane.Next()
 			}
 			return m, nil
 
@@ -213,14 +214,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Action: Start Emulator / Launch AVD
 		case "s":
-			switch m.activePane {
-			case PaneEmulator:
+			if m.activePane == PaneDevice {
 				if avd := m.emulatorPane.SelectedAVD(); avd != nil {
-					m.statusBar.Notification = fmt.Sprintf("Launching emulator for %s...", avd.Name)
-					return m, m.startEmulatorCmd(avd.Name, false, false)
-				}
-			case PaneAVD:
-				if avd := m.avdPane.SelectedAVD(); avd != nil {
 					m.statusBar.Notification = fmt.Sprintf("Launching emulator for %s...", avd.Name)
 					return m, m.startEmulatorCmd(avd.Name, false, false)
 				}
@@ -228,7 +223,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Action: Stop Emulator
 		case "k":
-			if m.activePane == PaneEmulator {
+			if m.activePane == PaneDevice {
 				if avd := m.emulatorPane.SelectedAVD(); avd != nil && avd.IsRunning {
 					target := avd.SerialPort
 					if target == "" {
@@ -241,7 +236,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Action: Wipe Data & Start
 		case "w":
-			if m.activePane == PaneEmulator {
+			if m.activePane == PaneDevice {
 				if avd := m.emulatorPane.SelectedAVD(); avd != nil {
 					m.statusBar.Notification = fmt.Sprintf("Cold booting %s with wiped data...", avd.Name)
 					return m, m.startEmulatorCmd(avd.Name, true, true)
@@ -250,25 +245,38 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Action: Cold Boot or Create AVD
 		case "c":
-			switch m.activePane {
-			case PaneEmulator:
-				if avd := m.emulatorPane.SelectedAVD(); avd != nil {
-					m.statusBar.Notification = fmt.Sprintf("Cold booting %s...", avd.Name)
-					return m, m.startEmulatorCmd(avd.Name, false, true)
-				}
-			case PaneAVD:
+			if m.activePane == PaneDevice {
 				m.modal.OpenCreateAVD(m.sdkPane.Packages)
 				return m, nil
 			}
 
-		// Action: Open Interactive SDK Installer (android.exe)
-		case "i":
-			var selectedPkg *android.SDKPackage
+		// Action: Open Interactive SDK Installer (android.exe) or Install Recommended Preset
+		case "i", "enter":
 			if m.activePane == PaneSDK {
-				selectedPkg = m.sdkPane.SelectedPackage()
+				var selectedPkg *android.SDKPackage = m.sdkPane.SelectedPackage()
+				m.modal.OpenInstallSDK(selectedPkg, m.sdkPane.Packages)
+				return m, nil
 			}
-			m.modal.OpenInstallSDK(selectedPkg, m.sdkPane.Packages)
-			return m, nil
+			if m.activePane == PanePreset {
+				if preset := m.presetPane.SelectedPreset(); preset != nil {
+					var missing []string
+					for _, req := range preset.Packages {
+						if !m.client.IsPackageInstalled(req) {
+							missing = append(missing, req)
+						}
+					}
+					title := fmt.Sprintf("Install %s Preset", preset.Title)
+					var msgText string
+					if len(missing) == 0 {
+						msgText = fmt.Sprintf("All %d required packages for '%s' are already installed.\nConfigure or verify AVD '%s'?", len(preset.Packages), preset.Title, preset.AVDName)
+					} else {
+						msgText = fmt.Sprintf("This will install %d packages (%s) and configure AVD '%s'.\nProceed with installation?", len(missing), strings.Join(missing, ", "), preset.AVDName)
+					}
+					m.modal.OpenConfirm(title, msgText, func() {
+					})
+					return m, nil
+				}
+			}
 
 		// Action: Update SDK
 		case "u":
@@ -282,8 +290,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Action: Delete / Remove
 		case "d":
 			switch m.activePane {
-			case PaneAVD:
-				if avd := m.avdPane.SelectedAVD(); avd != nil {
+			case PaneDevice:
+				if avd := m.emulatorPane.SelectedAVD(); avd != nil {
 					avdName := avd.Name
 					m.modal.OpenConfirm("Delete AVD (avdmanager)", fmt.Sprintf("Are you sure you want to delete virtual device '%s'?", avdName), func() {
 					})
@@ -491,8 +499,16 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) executeConfirmAction() (tea.Model, tea.Cmd) {
 	switch m.activePane {
-	case PaneAVD:
-		if avd := m.avdPane.SelectedAVD(); avd != nil {
+	case PanePreset:
+		if preset := m.presetPane.SelectedPreset(); preset != nil {
+			m.modal.OpenOutputLog("Installing Preset: "+preset.Title, "Initializing package downloads and AVD setup...", true, false)
+			return m, tea.Batch(
+				m.modal.Spinner.Tick,
+				m.installPresetCmd(*preset),
+			)
+		}
+	case PaneDevice:
+		if avd := m.emulatorPane.SelectedAVD(); avd != nil {
 			name := avd.Name
 			m.modal.OpenOutputLog("Deleting AVD "+name, "Deleting device with avdmanager...", true, false)
 			return m, tea.Batch(
@@ -517,18 +533,18 @@ func (m Model) executeConfirmAction() (tea.Model, tea.Cmd) {
 func (m *Model) updateActivePaneFocus() {
 	m.infoPane.IsActive = (m.activePane == PaneInfo)
 	m.sdkPane.IsActive = (m.activePane == PaneSDK)
-	m.emulatorPane.IsActive = (m.activePane == PaneEmulator)
-	m.avdPane.IsActive = (m.activePane == PaneAVD)
+	m.emulatorPane.IsActive = (m.activePane == PaneDevice)
+	m.presetPane.IsActive = (m.activePane == PanePreset)
 
 	switch m.activePane {
 	case PaneInfo:
 		m.statusBar.ActivePaneTitle = "[1] Environment & Info"
 	case PaneSDK:
 		m.statusBar.ActivePaneTitle = "[2] SDK Manager"
-	case PaneEmulator:
-		m.statusBar.ActivePaneTitle = "[3] Emulator Manager"
-	case PaneAVD:
-		m.statusBar.ActivePaneTitle = "[4] AVD Manager"
+	case PaneDevice:
+		m.statusBar.ActivePaneTitle = "[3] Virtual Devices & Emulators"
+	case PanePreset:
+		m.statusBar.ActivePaneTitle = "[4] Recommended Presets & Quick Setup"
 	}
 }
 
@@ -550,8 +566,8 @@ func (m *Model) updatePaneDimensions() {
 		m.emulatorPane.Width = fullWidth
 		m.emulatorPane.Height = paneHeight
 
-		m.avdPane.Width = fullWidth
-		m.avdPane.Height = paneHeight
+		m.presetPane.Width = fullWidth
+		m.presetPane.Height = paneHeight
 	} else {
 		// 2x2 Grid Mode
 		halfWidth := max((m.width-3)/2, 30)
@@ -566,13 +582,62 @@ func (m *Model) updatePaneDimensions() {
 		m.emulatorPane.Width = halfWidth
 		m.emulatorPane.Height = halfHeight
 
-		m.avdPane.Width = halfWidth
-		m.avdPane.Height = halfHeight
+		m.presetPane.Width = halfWidth
+		m.presetPane.Height = halfHeight
 	}
 
 	m.statusBar.Width = m.width
 	m.modal.Width = m.width
 	m.modal.Height = m.height
+}
+
+func (m Model) installPresetCmd(preset config.PresetProfile) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), config.TimeoutSDKInstall*2)
+		defer cancel()
+
+		var logs []string
+		logs = append(logs, fmt.Sprintf("📦 Starting Setup for Preset: %s (%s)", preset.Title, preset.Tag))
+
+		// 1. Install missing packages
+		for _, pkg := range preset.Packages {
+			if !m.client.IsPackageInstalled(pkg) {
+				logs = append(logs, fmt.Sprintf("⏳ Installing package '%s'...", pkg))
+				out, err := m.client.InstallSDK(ctx, pkg)
+				if err != nil {
+					logs = append(logs, fmt.Sprintf("⚠️ Failed to install %s: %v", pkg, err))
+				} else {
+					logs = append(logs, fmt.Sprintf("✓ Successfully installed %s", pkg))
+				}
+				if strings.TrimSpace(out) != "" {
+					logs = append(logs, out)
+				}
+			} else {
+				logs = append(logs, fmt.Sprintf("✓ Package '%s' is already installed.", pkg))
+			}
+		}
+
+		// 2. Configure recommended AVD if defined
+		if preset.AVDName != "" && preset.SystemImage != "" {
+			logs = append(logs, fmt.Sprintf("🤖 Creating recommended AVD '%s' (%s)...", preset.AVDName, preset.DeviceProfile))
+			out, err := m.client.CreateAVD(ctx, preset.AVDName, preset.SystemImage, preset.DeviceProfile)
+			if err != nil {
+				logs = append(logs, fmt.Sprintf("ℹ AVD note: %v", err))
+			} else {
+				logs = append(logs, fmt.Sprintf("✓ Virtual device '%s' configured successfully.", preset.AVDName))
+			}
+			if strings.TrimSpace(out) != "" {
+				logs = append(logs, out)
+			}
+		}
+
+		logs = append(logs, fmt.Sprintf("🎉 Preset '%s' setup finished.", preset.Title))
+		return CommandDoneMsg{
+			Action: "Install Preset " + preset.Title,
+			Output: strings.Join(logs, "\n"),
+			Err:    nil,
+		}
+	}
 }
 
 // Commands

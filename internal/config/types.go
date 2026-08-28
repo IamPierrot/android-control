@@ -8,6 +8,7 @@ const (
 	CategoryBuildTools    SDKPackageCategory = "Build Tools"
 	CategoryPlatformTools SDKPackageCategory = "Platform Tools"
 	CategorySystemImage   SDKPackageCategory = "System Images"
+	CategoryNDK           SDKPackageCategory = "NDK & CMake"
 	CategoryCmdlineTools  SDKPackageCategory = "Cmdline Tools"
 	CategoryEmulator      SDKPackageCategory = "Emulator"
 	CategoryOther         SDKPackageCategory = "Other"
@@ -17,10 +18,16 @@ const (
 type PaneID int
 
 const (
-	PaneInfo PaneID = iota // [1] Info & Environment
-	PaneSDK                // [2] SDK Manager
-	PaneEmulator           // [3] Emulator Manager
-	PaneAVD                // [4] AVD Manager
+	PaneInfo   PaneID = iota // [1] Info & Environment
+	PaneSDK                  // [2] SDK Manager
+	PaneDevice               // [3] Virtual Devices & Emulators
+	PanePreset               // [4] Recommended Presets & Quick Install
+)
+
+// Compatibility aliases
+const (
+	PaneEmulator = PaneDevice
+	PaneAVD      = PanePreset
 )
 
 // AppState defines top-level screen mode (Loading vs Dashboard)
@@ -52,6 +59,7 @@ const (
 	ModalConfirm
 	ModalOutputLog
 	ModalHelp
+	ModalInstallPreset
 )
 
 // StandardPackages lists essential packages present upon immediate startup

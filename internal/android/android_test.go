@@ -48,6 +48,8 @@ func TestCategorizeSDK(t *testing.T) {
 		{"emulator", CategoryEmulator},
 		{"system-images;android-34;google_apis;x86_64", CategorySystemImage},
 		{"cmdline-tools;latest", CategoryCmdlineTools},
+		{"ndk;26.1.10909125", CategoryNDK},
+		{"cmake;3.22.1", CategoryNDK},
 	}
 
 	for _, tt := range tests {

@@ -36,6 +36,7 @@ const (
 	CategoryBuildTools    = config.CategoryBuildTools
 	CategoryPlatformTools = config.CategoryPlatformTools
 	CategorySystemImage   = config.CategorySystemImage
+	CategoryNDK           = config.CategoryNDK
 	CategoryCmdlineTools  = config.CategoryCmdlineTools
 	CategoryEmulator      = config.CategoryEmulator
 	CategoryOther         = config.CategoryOther

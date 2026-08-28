@@ -108,9 +108,9 @@ If `androidctl` detects that the Android SDK or official Android CLI suite is no
 Once initialized, `androidctl` opens an interactive 4-pane control center:
 
 - **[1] Info & Environment:** Real-time metrics including detected OS, `ANDROID_HOME`, `ANDROID_AVD_HOME`, Java runtime, CLI status, and SDK disk space consumption.
-- **[2] SDK Manager:** Browse, search, install, update, and remove Android SDK packages (platforms, build-tools, system-images, platform-tools, emulator, cmdline-tools).
-- **[3] Emulator Manager:** View running emulator instances (`emulator-5554`, etc.), boot AVDs (normal, cold-boot, wipe data), or stop running emulators.
-- **[4] AVD Manager:** View all configured virtual devices, inspect hardware profiles and target APIs, create new AVDs via `avdmanager`, or delete old devices.
+- **[2] SDK Manager:** Browse, search, install, update, and remove Android SDK packages (platforms, build-tools, system-images, platform-tools, emulator, cmdline-tools, NDK, CMake).
+- **[3] Virtual Devices & Emulators:** Unified device management quadrant. Lists running emulator instances (`RUN:emulator-5554`) alongside configured virtual devices (`STOPPED`). Start (`s`), stop (`k`), create (`c`), delete (`d`), and cold-boot (`w`).
+- **[4] Recommended Presets & Quick Install:** Curated development presets for **React Native**, **C++ Native (NDK & CMake)**, **.NET MAUI**, **Flutter**, and **Android Native (Kotlin/Compose)**. Press `Enter` or `i` to one-click install all missing SDK packages and automatically configure recommended AVDs!
 
 ---
 
@@ -135,38 +135,43 @@ Once initialized, `androidctl` opens an interactive 4-pane control center:
 | `u` | **Update Component:** Update the selected SDK package to the latest version via `android.exe sdk update`. |
 | `d` | **Remove Component:** Safely uninstall and clean up the selected SDK package from disk. |
 
-#### [3] Emulator & [4] AVD Manager Controls
+#### [3] Virtual Devices & Emulators Controls
 | Key | Action |
 | --- | --- |
-| `s` | **Start Emulator:** Launch the selected virtual device in the Android Emulator. |
-| `c` | **Create AVD / Cold Boot:** In Pane `[4]`, opens the interactive AVD Creator modal using installed system images. In Pane `[3]`, cold-boots the selected device. |
-| `k` | **Kill / Stop Emulator:** Safely stop and terminate the selected active emulator process. |
+| `s` | **Start / Launch AVD:** Launch the selected virtual device in the Android Emulator. |
+| `k` | **Stop / Kill Emulator:** Safely stop and terminate the selected active emulator process. |
+| `c` | **Create New AVD:** Open the interactive AVD Creator modal using installed system images. |
 | `d` | **Delete AVD:** Safely delete the selected virtual device and its disk files using `avdmanager`. |
+| `w` | **Wipe Data & Cold Boot:** Reset user data and cold boot the selected AVD. |
+
+#### [4] Recommended Presets Controls
+| Key | Action |
+| --- | --- |
+| `↑` / `↓` | Select a curated development stack (React Native, C++ NDK, .NET MAUI, Flutter, Android Native). |
+| `Enter` or `i` | **One-Click Install Preset:** Check missing SDK packages and automatically install the complete toolchain & configure the recommended AVD. |
 
 ---
 
 ### 5. Common Workflows
 
-#### A. Searching & Installing SDK Components
+#### A. One-Click Setup with Presets
+1. Press `4` to focus on the **[4] Recommended Presets** pane.
+2. Use `↑`/`↓` to choose your tech stack (e.g. `React Native`, `C++ Native (NDK & CMake)`, `.NET MAUI & Xamarin`, `Flutter`, or `Android Native`).
+3. Inspect the required packages, installation status (`✓ 3/8 installed`), and recommended AVD configuration.
+4. Press `Enter` or `i` to start automated installation of all missing tools and AVD setup.
+
+#### B. Searching & Installing SDK Components
 1. Press `2` to focus on the **[2] SDK Manager** pane.
-2. Press `/` or `f` and type (e.g. `platforms;android-35` or `build-tools`).
+2. Press `/` or `f` and type (e.g. `ndk`, `platforms;android-35`, or `build-tools`).
 3. Press `Enter` to confirm your search.
 4. Press `i` to open the **SDK Installer Modal**. You can choose from recommended categories (*Platforms*, *Build Tools*, *System Images*, *Essentials*) or type any custom package string.
 5. Press `Enter` to start the download and installation.
 
-#### B. Creating a Virtual Device (AVD)
-1. Press `4` to focus on the **[4] AVD Manager** pane.
-2. Press `c` to open the **AVD Creator Modal**.
-3. Enter your desired AVD name (e.g. `Pixel_8_Pro_API_35`).
-4. Press `Tab` and use `↑`/`↓` to choose a hardware device profile (e.g. `Pixel 8 Pro`, `Medium Phone`, `Tablet`).
-5. Press `Tab` and select from your **installed System Images** (e.g. `[Installed] System Image android-35 google_apis (x86_64)`).
-6. Press `Enter` to create the virtual device via `avdmanager`.
-
-#### C. Running & Managing Emulators
-1. In Pane `[3]` or `[4]`, select your virtual device.
+#### C. Running & Managing Virtual Devices
+1. In Pane `[3]`, select your virtual device.
 2. Press `s` to boot the emulator.
-3. Once running, switch to Pane `[3]` (Emulator Manager) to inspect the serial port (e.g. `emulator-5554`) and status.
-4. To stop the running emulator, select it in Pane `[3]` and press `k`.
+3. The device status updates in real-time (`🟢 RUN:emulator-5554`).
+4. To stop the running emulator, press `k`. To create a new AVD, press `c`. To delete, press `d`.
 
 ---
 

@@ -41,6 +41,7 @@ func TestSDKPackageCategories(t *testing.T) {
 		CategoryBuildTools,
 		CategoryPlatformTools,
 		CategorySystemImage,
+		CategoryNDK,
 		CategoryCmdlineTools,
 		CategoryEmulator,
 		CategoryOther,
@@ -49,6 +50,38 @@ func TestSDKPackageCategories(t *testing.T) {
 	for _, c := range categories {
 		if string(c) == "" {
 			t.Errorf("category string must not be empty")
+		}
+	}
+}
+
+func TestRecommendedPresets(t *testing.T) {
+	if len(RecommendedPresets) == 0 {
+		t.Fatalf("RecommendedPresets should not be empty")
+	}
+
+	expectedIDs := map[string]bool{
+		"react-native":   false,
+		"cpp-native":     false,
+		"maui":           false,
+		"flutter":        false,
+		"android-native": false,
+	}
+
+	for _, p := range RecommendedPresets {
+		if p.ID == "" || p.Title == "" || p.Description == "" {
+			t.Errorf("preset %s missing required metadata", p.ID)
+		}
+		if len(p.Packages) == 0 {
+			t.Errorf("preset %s should contain packages", p.ID)
+		}
+		if _, ok := expectedIDs[p.ID]; ok {
+			expectedIDs[p.ID] = true
+		}
+	}
+
+	for id, found := range expectedIDs {
+		if !found {
+			t.Errorf("expected preset '%s' not found in RecommendedPresets", id)
 		}
 	}
 }

@@ -62,15 +62,21 @@ func (p *EmulatorPane) View() string {
 	var header string
 	if innerWidth < 40 {
 		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("📱 [3] Emulators"),
+			styles.TitleStyle.Render("📱 [3] Devices"),
 			" ",
-			styles.BadgePurple.Render(fmt.Sprintf("%d", len(p.Emulators))),
+			styles.BadgePurple.Render(fmt.Sprintf("%d", len(p.AVDs))),
+		)
+	} else if innerWidth < 55 {
+		header = lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.TitleStyle.Render("📱 [3] Devices & Emulators"),
+			" ",
+			styles.BadgePurple.Render(fmt.Sprintf("%d Run • %d Dev", len(p.Emulators), len(p.AVDs))),
 		)
 	} else {
 		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("📱 [3] Emulator Manager"),
+			styles.TitleStyle.Render("📱 [3] Virtual Devices & Emulators"),
 			"  ",
-			styles.BadgePurple.Render(fmt.Sprintf("%d Running / %d Total", len(p.Emulators), len(p.AVDs))),
+			styles.BadgePurple.Render(fmt.Sprintf("%d Running • %d Configured", len(p.Emulators), len(p.AVDs))),
 		)
 	}
 
@@ -79,13 +85,13 @@ func (p *EmulatorPane) View() string {
 	if len(p.AVDs) == 0 {
 		rows = append(rows,
 			"",
-			styles.MutedItemStyle.Render("No Virtual Devices found."),
-			styles.DescStyle.Render("Create in [4] AVD Manager."),
+			styles.MutedItemStyle.Render("No Virtual Devices created yet."),
+			styles.DescStyle.Render("Press [c] to create a new AVD."),
 		)
 	} else {
 		for i, avd := range p.AVDs {
 			statusIcon := "⚪"
-			statusText := "Stopped"
+			statusText := "STOPPED"
 			if avd.IsRunning {
 				statusIcon = "🟢"
 				statusText = "RUN:" + avd.SerialPort
@@ -94,8 +100,8 @@ func (p *EmulatorPane) View() string {
 			cleanName := strings.ReplaceAll(strings.ReplaceAll(avd.Name, "\r", ""), "\n", "")
 			cleanTarget := strings.ReplaceAll(strings.ReplaceAll(avd.Target, "\r", ""), "\n", "")
 
-			nameLen := 14
-			if innerWidth < 35 {
+			nameLen := 15
+			if innerWidth < 38 {
 				nameLen = 10
 			}
 			displayName := styles.Truncate(cleanName, nameLen)
@@ -106,7 +112,7 @@ func (p *EmulatorPane) View() string {
 			}
 			displayTarget := styles.Truncate(cleanTarget, availTargetLen)
 
-			line := fmt.Sprintf("%s %-12s %s %s", statusIcon, displayName, statusText, styles.DescStyle.Render(displayTarget))
+			line := fmt.Sprintf("%s %-15s %-10s %s", statusIcon, displayName, statusText, styles.DescStyle.Render(displayTarget))
 			line = styles.FitLine(line, innerWidth-2)
 
 			if i == p.Cursor && p.IsActive {
@@ -118,18 +124,20 @@ func (p *EmulatorPane) View() string {
 	}
 
 	var hints string
-	if innerWidth < 38 {
+	if innerWidth < 45 {
 		hints = lipgloss.JoinHorizontal(lipgloss.Left,
 			styles.KeyStyle.Render("[s]"), styles.DescStyle.Render(" Run "),
 			styles.KeyStyle.Render("[k]"), styles.DescStyle.Render(" Stop "),
-			styles.KeyStyle.Render("[w]"), styles.DescStyle.Render(" Wipe"),
+			styles.KeyStyle.Render("[c]"), styles.DescStyle.Render(" New "),
+			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Del"),
 		)
 	} else {
 		hints = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[s]"), styles.DescStyle.Render(" Start  "),
+			styles.KeyStyle.Render("[s]"), styles.DescStyle.Render(" Launch  "),
 			styles.KeyStyle.Render("[k]"), styles.DescStyle.Render(" Stop  "),
-			styles.KeyStyle.Render("[w]"), styles.DescStyle.Render(" Wipe  "),
-			styles.KeyStyle.Render("[c]"), styles.DescStyle.Render(" Cold"),
+			styles.KeyStyle.Render("[c]"), styles.DescStyle.Render(" Create AVD  "),
+			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Delete  "),
+			styles.KeyStyle.Render("[w]"), styles.DescStyle.Render(" Wipe"),
 		)
 	}
 	hints = styles.FitLine(hints, innerWidth)

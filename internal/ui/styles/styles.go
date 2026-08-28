@@ -11,6 +11,7 @@ var (
 	// Colors
 	ColorPrimary   = lipgloss.Color("#89b4fa") // Soft Blue
 	ColorSecondary = lipgloss.Color("#a6e3a1") // Emerald Green
+	ColorSuccess   = lipgloss.Color("#a6e3a1") // Success Green
 	ColorAccent    = lipgloss.Color("#f9e2af") // Golden Yellow
 	ColorDanger    = lipgloss.Color("#f38ba8") // Coral Red
 	ColorPurple    = lipgloss.Color("#cba6f7") // Mauve / Purple

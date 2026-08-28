@@ -711,6 +711,40 @@ func (c *Client) scanLocalSDKPackages() []SDKPackage {
 		}
 	}
 
+	// NDK
+	ndkDir := filepath.Join(c.SDKPath, "ndk")
+	if entries, err := os.ReadDir(ndkDir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				pkgs = append(pkgs, SDKPackage{
+					Path:        "ndk;" + e.Name(),
+					Category:    CategoryNDK,
+					Version:     e.Name(),
+					Description: fmt.Sprintf("Android NDK (%s)", e.Name()),
+					Installed:   true,
+					Location:    filepath.Join(ndkDir, e.Name()),
+				})
+			}
+		}
+	}
+
+	// CMake
+	cmakeDir := filepath.Join(c.SDKPath, "cmake")
+	if entries, err := os.ReadDir(cmakeDir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				pkgs = append(pkgs, SDKPackage{
+					Path:        "cmake;" + e.Name(),
+					Category:    CategoryNDK,
+					Version:     e.Name(),
+					Description: fmt.Sprintf("Android SDK CMake (%s)", e.Name()),
+					Installed:   true,
+					Location:    filepath.Join(cmakeDir, e.Name()),
+				})
+			}
+		}
+	}
+
 	return pkgs
 }
 
@@ -1304,6 +1338,9 @@ func categorizeSDK(pkgPath string) SDKPackageCategory {
 	if strings.HasPrefix(lower, "emulator") {
 		return CategoryEmulator
 	}
+	if strings.HasPrefix(lower, "ndk") || strings.HasPrefix(lower, "cmake") {
+		return CategoryNDK
+	}
 	return CategoryOther
 }
 
@@ -1339,6 +1376,16 @@ func formatSDKDescription(pkgPath string) string {
 		if len(parts) > 1 {
 			return fmt.Sprintf("Android SDK Command-line Tools (%s)", parts[1])
 		}
+	case "ndk":
+		if len(parts) > 1 {
+			return fmt.Sprintf("Android NDK (%s)", parts[1])
+		}
+		return "Android NDK (Side by side)"
+	case "cmake":
+		if len(parts) > 1 {
+			return fmt.Sprintf("Android SDK CMake (%s)", parts[1])
+		}
+		return "Android SDK CMake"
 	}
 	return pkgPath
 }

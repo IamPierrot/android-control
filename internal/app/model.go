@@ -23,6 +23,8 @@ type PaneID = config.PaneID
 const (
 	PaneInfo     = config.PaneInfo
 	PaneSDK      = config.PaneSDK
+	PaneDevice   = config.PaneDevice
+	PanePreset   = config.PanePreset
 	PaneEmulator = config.PaneEmulator
 	PaneAVD      = config.PaneAVD
 )
@@ -46,7 +48,7 @@ type Model struct {
 	infoPane     components.InfoPane
 	sdkPane      components.SDKPane
 	emulatorPane components.EmulatorPane
-	avdPane      components.AVDPane
+	presetPane   components.PresetPane
 	statusBar    components.StatusBar
 	modal        components.ModalState
 }
@@ -69,7 +71,7 @@ func NewModel(sdkPath string) Model {
 		infoPane:       components.NewInfoPane(),
 		sdkPane:        components.NewSDKPane(),
 		emulatorPane:   components.NewEmulatorPane(),
-		avdPane:        components.NewAVDPane(),
+		presetPane:     components.NewPresetPane(),
 		statusBar:      components.NewStatusBar(),
 		modal:          components.NewModalState(),
 	}

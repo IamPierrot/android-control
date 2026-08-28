@@ -40,7 +40,7 @@ func (m Model) View() string {
 	// 3. Responsive Scaling Layout
 	if m.isSmall {
 		// Small Screen Adaptive Tabbed Full-Pane Mode
-		tabNames := []string{"[1] Info", "[2] SDK", "[3] Emulator", "[4] AVD"}
+		tabNames := []string{"[1] Info", "[2] SDK", "[3] Devices", "[4] Presets"}
 		var tabs []string
 		for i, t := range tabNames {
 			if PaneID(i) == m.activePane {
@@ -57,10 +57,10 @@ func (m Model) View() string {
 			activeView = m.infoPane.View()
 		case PaneSDK:
 			activeView = m.sdkPane.View()
-		case PaneEmulator:
+		case PaneDevice:
 			activeView = m.emulatorPane.View()
-		case PaneAVD:
-			activeView = m.avdPane.View()
+		case PanePreset:
+			activeView = m.presetPane.View()
 		}
 
 		mainContent = lipgloss.JoinVertical(lipgloss.Left,
@@ -73,7 +73,7 @@ func (m Model) View() string {
 			m.statusBar.View(),
 		)
 	} else {
-		// Standard 2x2 Grid: [1] Info + [2] SDK on Top, [3] Emulator + [4] AVD on Bottom
+		// Standard 2x2 Grid: [1] Info + [2] SDK on Top, [3] Devices & Emulators + [4] Recommended Presets on Bottom
 		topRow := lipgloss.JoinHorizontal(lipgloss.Top,
 			m.infoPane.View(),
 			" ",
@@ -83,7 +83,7 @@ func (m Model) View() string {
 		bottomRow := lipgloss.JoinHorizontal(lipgloss.Top,
 			m.emulatorPane.View(),
 			" ",
-			m.avdPane.View(),
+			m.presetPane.View(),
 		)
 
 		mainContent = lipgloss.JoinVertical(lipgloss.Left,
