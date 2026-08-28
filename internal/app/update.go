@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/iampierrot/androidctl/internal/android"
 	"github.com/iampierrot/androidctl/internal/config"
@@ -278,6 +279,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 
+		// Action: Add Custom Development Preset
+		case "+", "n":
+			if m.activePane == PanePreset {
+				m.modal.OpenCreatePreset()
+				return m, nil
+			}
+
+		// Action: Export Development Presets
+		case "e":
+			if m.activePane == PanePreset {
+				m.modal.OpenExportPreset()
+				return m, nil
+			}
+
+		// Action: Import Development Presets
+		case "m", "o":
+			if m.activePane == PanePreset {
+				m.modal.OpenImportPreset()
+				return m, nil
+			}
+
 		// Action: Update SDK
 		case "u":
 			if m.activePane == PaneSDK {
@@ -290,6 +312,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Action: Delete / Remove
 		case "d":
 			switch m.activePane {
+			case PanePreset:
+				if preset := m.presetPane.SelectedPreset(); preset != nil {
+					if preset.IsCustom {
+						pName := preset.Title
+						m.modal.OpenConfirm("Delete Custom Preset", fmt.Sprintf("Are you sure you want to delete custom preset '%s'?", pName), func() {
+						})
+						return m, nil
+					} else {
+						m.statusBar.Notification = "Built-in recommended presets cannot be deleted."
+						return m, nil
+					}
+				}
 			case PaneDevice:
 				if avd := m.emulatorPane.SelectedAVD(); avd != nil {
 					avdName := avd.Name
@@ -465,6 +499,101 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 
+	case config.ModalCreatePreset:
+		switch msg.String() {
+		case "esc":
+			m.modal.Close()
+			return m, nil
+
+		case "tab", "down":
+			m.modal.FocusIndex = (m.modal.FocusIndex + 1) % 6
+			m.updateCreatePresetFocus()
+			return m, nil
+
+		case "shift+tab", "up":
+			m.modal.FocusIndex = (m.modal.FocusIndex - 1 + 6) % 6
+			m.updateCreatePresetFocus()
+			return m, nil
+
+		case "enter":
+			presetData := m.modal.SelectedPresetData()
+			all, err := config.SaveNewPreset(presetData)
+			if err != nil {
+				m.statusBar.Notification = fmt.Sprintf("Error saving preset: %v", err)
+			} else {
+				m.presetPane.Presets = all
+				m.statusBar.Notification = fmt.Sprintf("✓ Custom preset '%s' saved successfully.", presetData.Title)
+			}
+			m.modal.Close()
+			return m, nil
+
+		default:
+			var cmd tea.Cmd
+			switch m.modal.FocusIndex {
+			case 0:
+				m.modal.PresetTitleInput, cmd = m.modal.PresetTitleInput.Update(msg)
+			case 1:
+				m.modal.PresetTagInput, cmd = m.modal.PresetTagInput.Update(msg)
+			case 2:
+				m.modal.PresetDescInput, cmd = m.modal.PresetDescInput.Update(msg)
+			case 3:
+				m.modal.PresetPkgsInput, cmd = m.modal.PresetPkgsInput.Update(msg)
+			case 4:
+				m.modal.PresetAVDInput, cmd = m.modal.PresetAVDInput.Update(msg)
+			case 5:
+				m.modal.PresetImgInput, cmd = m.modal.PresetImgInput.Update(msg)
+			}
+			return m, cmd
+		}
+
+	case config.ModalExportPreset:
+		switch msg.String() {
+		case "esc":
+			m.modal.Close()
+			return m, nil
+
+		case "enter":
+			targetPath := strings.TrimSpace(m.modal.ExportPathInput.Value())
+			absPath, count, err := config.ExportPresets(targetPath, true)
+			if err != nil {
+				m.modal.OpenOutputLog("Export Failed", fmt.Sprintf("⚠️ Failed to export presets to '%s':\n%v", targetPath, err), false, true)
+			} else {
+				m.modal.OpenOutputLog("Presets Exported", fmt.Sprintf("✓ Successfully exported %d development presets to:\n%s", count, absPath), false, false)
+				m.statusBar.Notification = fmt.Sprintf("✓ Exported %d presets to %s", count, absPath)
+			}
+			return m, nil
+
+		default:
+			var cmd tea.Cmd
+			m.modal.ExportPathInput, cmd = m.modal.ExportPathInput.Update(msg)
+			return m, cmd
+		}
+
+	case config.ModalImportPreset:
+		switch msg.String() {
+		case "esc":
+			m.modal.Close()
+			return m, nil
+
+		case "enter":
+			sourcePath := strings.TrimSpace(m.modal.ImportPathInput.Value())
+			absPath, count, all, err := config.ImportPresets(sourcePath)
+			if err != nil {
+				m.modal.OpenOutputLog("Import Failed", fmt.Sprintf("⚠️ Failed to import presets from '%s':\n%v", sourcePath, err), false, true)
+			} else {
+				m.presetPane.Presets = all
+				storagePath := config.GetCustomPresetsFilePath()
+				m.modal.OpenOutputLog("Presets Imported", fmt.Sprintf("✓ Successfully imported and merged %d presets from:\n%s\n\n📁 Saved to local presets library:\n%s", count, absPath, storagePath), false, false)
+				m.statusBar.Notification = fmt.Sprintf("✓ Imported %d presets from %s", count, absPath)
+			}
+			return m, nil
+
+		default:
+			var cmd tea.Cmd
+			m.modal.ImportPathInput, cmd = m.modal.ImportPathInput.Update(msg)
+			return m, cmd
+		}
+
 	case components.ModalConfirm:
 		switch msg.String() {
 		case "left", "right", "tab":
@@ -497,10 +626,42 @@ func (m Model) handleModalKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) updateCreatePresetFocus() {
+	inputs := []*textinput.Model{
+		&m.modal.PresetTitleInput,
+		&m.modal.PresetTagInput,
+		&m.modal.PresetDescInput,
+		&m.modal.PresetPkgsInput,
+		&m.modal.PresetAVDInput,
+		&m.modal.PresetImgInput,
+	}
+	for i, inp := range inputs {
+		if i == m.modal.FocusIndex {
+			inp.Focus()
+		} else {
+			inp.Blur()
+		}
+	}
+}
+
 func (m Model) executeConfirmAction() (tea.Model, tea.Cmd) {
 	switch m.activePane {
 	case PanePreset:
 		if preset := m.presetPane.SelectedPreset(); preset != nil {
+			if preset.IsCustom && m.modal.Title == "Delete Custom Preset" {
+				all, err := config.DeleteCustomPreset(preset.ID)
+				if err != nil {
+					m.statusBar.Notification = fmt.Sprintf("Error deleting preset: %v", err)
+				} else {
+					m.presetPane.Presets = all
+					if m.presetPane.Cursor >= len(m.presetPane.Presets) && len(m.presetPane.Presets) > 0 {
+						m.presetPane.Cursor = len(m.presetPane.Presets) - 1
+					}
+					m.statusBar.Notification = fmt.Sprintf("✓ Custom preset '%s' deleted.", preset.Title)
+				}
+				m.modal.Close()
+				return m, nil
+			}
 			m.modal.OpenOutputLog("Installing Preset: "+preset.Title, "Initializing package downloads and AVD setup...", true, false)
 			return m, tea.Batch(
 				m.modal.Spinner.Tick,

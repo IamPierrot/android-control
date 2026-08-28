@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"testing"
 )
 
@@ -83,5 +84,77 @@ func TestRecommendedPresets(t *testing.T) {
 		if !found {
 			t.Errorf("expected preset '%s' not found in RecommendedPresets", id)
 		}
+	}
+}
+
+func TestCustomPresetPersistence(t *testing.T) {
+	testPreset := PresetProfile{
+		ID:          "test-custom-stack",
+		Title:       "Test Custom Stack",
+		Tag:         "Testing / CI",
+		Description: "A custom test preset",
+		Packages:    []string{"platforms;android-35", "emulator"},
+		AVDName:     "Test_AVD",
+		IsCustom:    true,
+	}
+
+	all, err := SaveNewPreset(testPreset)
+	if err != nil {
+		t.Fatalf("failed to save custom preset: %v", err)
+	}
+
+	found := false
+	for _, p := range all {
+		if p.ID == "test-custom-stack" && p.IsCustom {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("expected test preset in all presets")
+	}
+
+	// Test deletion
+	updated, err := DeleteCustomPreset("test-custom-stack")
+	if err != nil {
+		t.Fatalf("failed to delete custom preset: %v", err)
+	}
+
+	for _, p := range updated {
+		if p.ID == "test-custom-stack" {
+			t.Errorf("custom preset was not deleted")
+		}
+	}
+}
+
+func TestExportImportPresets(t *testing.T) {
+	tempExportFile := "test_export_presets.json"
+	defer os.Remove(tempExportFile)
+
+	// 1. Test Export
+	absPath, count, err := ExportPresets(tempExportFile, true)
+	if err != nil {
+		t.Fatalf("failed to export presets: %v", err)
+	}
+	if count == 0 {
+		t.Errorf("expected count > 0 on export")
+	}
+	if absPath == "" {
+		t.Errorf("expected non-empty absolute path on export")
+	}
+
+	// 2. Test Import
+	importPath, impCount, allPresets, err := ImportPresets(tempExportFile)
+	if err != nil {
+		t.Fatalf("failed to import presets: %v", err)
+	}
+	if impCount == 0 {
+		t.Errorf("expected impCount > 0 on import")
+	}
+	if importPath == "" {
+		t.Errorf("expected non-empty import path")
+	}
+	if len(allPresets) == 0 {
+		t.Errorf("expected presets in allPresets after import")
 	}
 }

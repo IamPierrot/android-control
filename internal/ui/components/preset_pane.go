@@ -23,7 +23,7 @@ type PresetPane struct {
 // NewPresetPane creates an initialized PresetPane
 func NewPresetPane() PresetPane {
 	return PresetPane{
-		Presets: config.RecommendedPresets,
+		Presets: config.LoadAllPresets(),
 		Cursor:  0,
 	}
 }
@@ -50,6 +50,14 @@ func (p *PresetPane) SelectedPreset() *config.PresetProfile {
 		return nil
 	}
 	return &p.Presets[p.Cursor]
+}
+
+// ReloadPresets reloads presets from disk
+func (p *PresetPane) ReloadPresets() {
+	p.Presets = config.LoadAllPresets()
+	if p.Cursor >= len(p.Presets) && len(p.Presets) > 0 {
+		p.Cursor = len(p.Presets) - 1
+	}
 }
 
 // CountInstalled returns the count of installed packages for a given preset
@@ -90,13 +98,13 @@ func (p *PresetPane) View() string {
 		)
 	} else if innerWidth < 55 {
 		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("⚡ [4] Recommended Presets"),
+			styles.TitleStyle.Render("⚡ [4] Development Presets"),
 			" ",
 			styles.BadgeSuccess.Render(fmt.Sprintf("%d Stacks", len(p.Presets))),
 		)
 	} else {
 		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("⚡ [4] Recommended Presets & Quick Install"),
+			styles.TitleStyle.Render("⚡ [4] Development Presets & Quick Install"),
 			"  ",
 			styles.BadgeSuccess.Render(fmt.Sprintf("%d Presets Ready", len(p.Presets))),
 		)
@@ -129,6 +137,9 @@ func (p *PresetPane) View() string {
 			availTagLen = 4
 		}
 		tag := styles.Truncate(preset.Tag, availTagLen)
+		if preset.IsCustom {
+			tag = styles.Truncate("[Custom] "+preset.Tag, availTagLen)
+		}
 
 		line := fmt.Sprintf("%s %-18s %-6s %s", radio, title, statusBadge, styles.DescStyle.Render(tag))
 		line = styles.FitLine(line, innerWidth-2)
@@ -150,6 +161,7 @@ func (p *PresetPane) View() string {
 			statusDesc = "✓ All SDK packages installed & ready"
 		}
 
+		storagePath := config.GetCustomPresetsFilePath()
 		detailRows = append(detailRows,
 			"",
 			styles.DescStyle.Render(styles.Truncate("ℹ "+selected.Description, innerWidth-2)),
@@ -158,19 +170,25 @@ func (p *PresetPane) View() string {
 				" • ",
 				styles.KeyStyle.Render("Status: "), styles.DescStyle.Render(statusDesc),
 			),
+			styles.DescStyle.Render(styles.Truncate("📁 File: "+storagePath, innerWidth-2)),
 		)
 	}
 
 	var hints string
 	if innerWidth < 45 {
 		hints = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[i/Enter]"), styles.DescStyle.Render(" Install "),
-			styles.KeyStyle.Render("[↑/↓]"), styles.DescStyle.Render(" Select"),
+			styles.KeyStyle.Render("[i]"), styles.DescStyle.Render(" Run "),
+			styles.KeyStyle.Render("[+]"), styles.DescStyle.Render(" New "),
+			styles.KeyStyle.Render("[e]"), styles.DescStyle.Render(" Exp "),
+			styles.KeyStyle.Render("[m]"), styles.DescStyle.Render(" Imp"),
 		)
 	} else {
 		hints = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[i / Enter]"), styles.DescStyle.Render(" Install Preset Packages & AVD  "),
-			styles.KeyStyle.Render("[↑/↓]"), styles.DescStyle.Render(" Select Preset"),
+			styles.KeyStyle.Render("[i/Enter]"), styles.DescStyle.Render(" Install  "),
+			styles.KeyStyle.Render("[+]"), styles.DescStyle.Render(" New  "),
+			styles.KeyStyle.Render("[e]"), styles.DescStyle.Render(" Export  "),
+			styles.KeyStyle.Render("[m]"), styles.DescStyle.Render(" Import  "),
+			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Delete"),
 		)
 	}
 	hints = styles.FitLine(hints, innerWidth)

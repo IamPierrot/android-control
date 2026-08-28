@@ -144,21 +144,26 @@ Once initialized, `androidctl` opens an interactive 4-pane control center:
 | `d` | **Delete AVD:** Safely delete the selected virtual device and its disk files using `avdmanager`. |
 | `w` | **Wipe Data & Cold Boot:** Reset user data and cold boot the selected AVD. |
 
-#### [4] Recommended Presets Controls
+#### [4] Development Presets Controls
 | Key | Action |
 | --- | --- |
-| `↑` / `↓` | Select a curated development stack (React Native, C++ NDK, .NET MAUI, Flutter, Android Native). |
+| `↑` / `↓` | Select a curated or custom development stack. |
 | `Enter` or `i` | **One-Click Install Preset:** Check missing SDK packages and automatically install the complete toolchain & configure the recommended AVD. |
+| `+` or `n` | **Add Custom Preset:** Open the interactive form to define a new reusable preset (Title, Tag, Description, SDK packages, AVD name, System Image). |
+| `e` | **Export Presets:** Export all presets to a portable JSON backup file and display the target file path. |
+| `m` or `o` | **Import Presets:** Import and merge external presets from a JSON file into your local library. |
+| `d` | **Delete Custom Preset:** Delete the selected user-defined preset. |
 
 ---
 
 ### 5. Common Workflows
 
-#### A. One-Click Setup with Presets
-1. Press `4` to focus on the **[4] Recommended Presets** pane.
-2. Use `↑`/`↓` to choose your tech stack (e.g. `React Native`, `C++ Native (NDK & CMake)`, `.NET MAUI & Xamarin`, `Flutter`, or `Android Native`).
-3. Inspect the required packages, installation status (`✓ 3/8 installed`), and recommended AVD configuration.
-4. Press `Enter` or `i` to start automated installation of all missing tools and AVD setup.
+#### A. One-Click Setup with Presets, Custom Presets & Backup Export/Import
+1. Press `4` to focus on the **[4] Development Presets** pane.
+2. Use `↑`/`↓` to choose a built-in stack or press `+` / `n` to create your own custom stack (e.g. `Unity 2024`, `Godot 4`, `Unreal Engine`, or your company's custom SDK setup).
+3. Inspect the required packages, installation status (`✓ 3/8 installed`), recommended AVD configuration, and persistent storage path (`📁 File: ~/.android/androidctl_presets.json`).
+4. Press `e` to **Export** your presets to a shared JSON file, or `m` to **Import** presets from your team.
+5. Press `Enter` or `i` to start automated installation of all missing tools and AVD setup.
 
 #### B. Searching & Installing SDK Components
 1. Press `2` to focus on the **[2] SDK Manager** pane.

@@ -60,6 +60,9 @@ const (
 	ModalOutputLog
 	ModalHelp
 	ModalInstallPreset
+	ModalCreatePreset
+	ModalExportPreset
+	ModalImportPreset
 )
 
 // StandardPackages lists essential packages present upon immediate startup

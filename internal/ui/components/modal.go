@@ -54,6 +54,18 @@ type ModalState struct {
 	ImageOptions  []OptionItem
 	ImageIndex    int
 
+	// Create Custom Preset options
+	PresetTitleInput textinput.Model
+	PresetTagInput   textinput.Model
+	PresetDescInput  textinput.Model
+	PresetPkgsInput  textinput.Model
+	PresetAVDInput   textinput.Model
+	PresetImgInput   textinput.Model
+
+	// Export / Import Preset options
+	ExportPathInput textinput.Model
+	ImportPathInput textinput.Model
+
 	// Confirm dialog buttons (0: Yes, 1: No)
 	ConfirmButtonIndex int
 	ConfirmFunc        func()
@@ -76,19 +88,61 @@ func NewModalState() ModalState {
 
 	tiCustom := textinput.New()
 	tiCustom.Placeholder = "Type custom package (e.g. platforms;android-35)..."
-	tiCustom.Width = 48
+	tiCustom.Width = 56
 
 	tiAVD := textinput.New()
 	tiAVD.Placeholder = "Pixel_8_API_34"
 	tiAVD.SetValue("Pixel_8_API_34")
-	tiAVD.Width = 48
+	tiAVD.Width = 56
+
+	tiTitle := textinput.New()
+	tiTitle.Placeholder = "e.g. Godot 4 Android / Unity 2024 / Custom Stack"
+	tiTitle.Width = 70
+
+	tiTag := textinput.New()
+	tiTag.Placeholder = "e.g. Game Dev / Enterprise C# / Mobile Hybrid"
+	tiTag.Width = 70
+
+	tiDesc := textinput.New()
+	tiDesc.Placeholder = "e.g. Custom Android development environment with NDK & CMake"
+	tiDesc.Width = 70
+
+	tiPkgs := textinput.New()
+	tiPkgs.Placeholder = "platforms;android-35, build-tools;35.0.0, platform-tools, emulator, system-images;android-35;google_apis;x86_64"
+	tiPkgs.Width = 70
+
+	tiAVDName := textinput.New()
+	tiAVDName.Placeholder = "e.g. Pixel_8_Custom_API35"
+	tiAVDName.Width = 70
+
+	tiImg := textinput.New()
+	tiImg.Placeholder = "e.g. system-images;android-35;google_apis;x86_64"
+	tiImg.Width = 70
+
+	tiExport := textinput.New()
+	tiExport.Placeholder = "e.g. ./androidctl_presets_backup.json"
+	tiExport.SetValue("androidctl_presets_export.json")
+	tiExport.Width = 70
+
+	tiImport := textinput.New()
+	tiImport.Placeholder = "e.g. ./androidctl_presets_backup.json"
+	tiImport.SetValue("androidctl_presets_export.json")
+	tiImport.Width = 70
 
 	return ModalState{
-		Type:         ModalNone,
-		Spinner:      sp,
-		CustomInput:  tiCustom,
-		AVDNameInput: tiAVD,
-		IsError:      false,
+		Type:             ModalNone,
+		Spinner:          sp,
+		CustomInput:      tiCustom,
+		AVDNameInput:     tiAVD,
+		PresetTitleInput: tiTitle,
+		PresetTagInput:   tiTag,
+		PresetDescInput:  tiDesc,
+		PresetPkgsInput:  tiPkgs,
+		PresetAVDInput:   tiAVDName,
+		PresetImgInput:   tiImg,
+		ExportPathInput:  tiExport,
+		ImportPathInput:  tiImport,
+		IsError:          false,
 	}
 }
 
@@ -302,6 +356,91 @@ func (m *ModalState) OpenHelp() {
 	m.Title = "androidctl - Keyboard Shortcuts & Reference"
 }
 
+// OpenCreatePreset opens the dialog for adding a new custom preset
+func (m *ModalState) OpenCreatePreset() {
+	m.Type = config.ModalCreatePreset
+	m.Title = "⚡ Add Custom Development Preset"
+	m.FocusIndex = 0
+
+	m.PresetTitleInput.SetValue("")
+	m.PresetTitleInput.Focus()
+	m.PresetTagInput.SetValue("")
+	m.PresetTagInput.Blur()
+	m.PresetDescInput.SetValue("")
+	m.PresetDescInput.Blur()
+	m.PresetPkgsInput.SetValue("platforms;android-35, build-tools;35.0.0, platform-tools, emulator, system-images;android-35;google_apis;x86_64")
+	m.PresetPkgsInput.Blur()
+	m.PresetAVDInput.SetValue("Pixel_8_Custom_API35")
+	m.PresetAVDInput.Blur()
+	m.PresetImgInput.SetValue("system-images;android-35;google_apis;x86_64")
+	m.PresetImgInput.Blur()
+}
+
+// OpenExportPreset opens the dialog for exporting presets
+func (m *ModalState) OpenExportPreset() {
+	m.Type = config.ModalExportPreset
+	m.Title = "📤 Export Presets to JSON File"
+	m.ExportPathInput.SetValue("androidctl_presets_export.json")
+	m.ExportPathInput.Focus()
+}
+
+// OpenImportPreset opens the dialog for importing presets
+func (m *ModalState) OpenImportPreset() {
+	m.Type = config.ModalImportPreset
+	m.Title = "📥 Import Presets from JSON File"
+	m.ImportPathInput.SetValue("androidctl_presets_export.json")
+	m.ImportPathInput.Focus()
+}
+
+// SelectedPresetData returns a new PresetProfile from the inputs
+func (m *ModalState) SelectedPresetData() config.PresetProfile {
+	title := strings.TrimSpace(m.PresetTitleInput.Value())
+	if title == "" {
+		title = "Custom Stack"
+	}
+	tag := strings.TrimSpace(m.PresetTagInput.Value())
+	if tag == "" {
+		tag = "Custom Development"
+	}
+	desc := strings.TrimSpace(m.PresetDescInput.Value())
+	if desc == "" {
+		desc = "Custom Android development toolchain and emulator configuration."
+	}
+	rawPkgs := m.PresetPkgsInput.Value()
+	var pkgs []string
+	rawPkgs = strings.ReplaceAll(rawPkgs, "\n", ",")
+	for _, p := range strings.Split(rawPkgs, ",") {
+		clean := strings.TrimSpace(p)
+		if clean != "" {
+			pkgs = append(pkgs, clean)
+		}
+	}
+	if len(pkgs) == 0 {
+		pkgs = []string{"platforms;android-35", "build-tools;35.0.0", "platform-tools", "emulator"}
+	}
+
+	avdName := strings.TrimSpace(m.PresetAVDInput.Value())
+	if avdName == "" {
+		avdName = "Custom_Virtual_Device"
+	}
+	sysImg := strings.TrimSpace(m.PresetImgInput.Value())
+	if sysImg == "" {
+		sysImg = "system-images;android-35;google_apis;x86_64"
+	}
+
+	return config.PresetProfile{
+		ID:            "custom-" + strings.ToLower(strings.ReplaceAll(title, " ", "-")),
+		Title:         title,
+		Tag:           tag,
+		Description:   desc,
+		Packages:      pkgs,
+		AVDName:       avdName,
+		DeviceProfile: "pixel_8",
+		SystemImage:   sysImg,
+		IsCustom:      true,
+	}
+}
+
 // Close closes the modal
 func (m *ModalState) Close() {
 	m.Type = ModalNone
@@ -357,6 +496,12 @@ func (m *ModalState) View() string {
 		body = m.viewInstallSDK(boxWidth)
 	case ModalCreateAVD:
 		body = m.viewCreateAVD(boxWidth)
+	case config.ModalCreatePreset:
+		body = m.viewCreatePreset(boxWidth)
+	case config.ModalExportPreset:
+		body = m.viewExportPreset(boxWidth)
+	case config.ModalImportPreset:
+		body = m.viewImportPreset(boxWidth)
 	case ModalConfirm:
 		body = m.viewConfirm(boxWidth)
 	case ModalOutputLog:
@@ -369,6 +514,85 @@ func (m *ModalState) View() string {
 		Width(boxWidth).
 		MaxWidth(boxWidth).
 		Render(body)
+}
+
+func (m *ModalState) viewExportPreset(boxWidth int) string {
+	storagePath := config.GetCustomPresetsFilePath()
+	sections := []string{
+		styles.TitleStyle.Render(m.Title),
+		styles.SubtitleStyle.Render("Export all development presets to a portable JSON backup:"),
+		"",
+		styles.DescStyle.Render("📁 Current persistent storage location:"),
+		styles.MutedItemStyle.Render("  " + storagePath),
+		"",
+		styles.KeyStyle.Render("▶ Target Export JSON File Path:"),
+		m.ExportPathInput.View(),
+		"",
+		lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.KeyStyle.Render("[Enter]"), styles.DescStyle.Render(" Export Presets  •  "),
+			styles.KeyStyle.Render("[Esc]"), styles.DescStyle.Render(" Cancel"),
+		),
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, sections...)
+}
+
+func (m *ModalState) viewImportPreset(boxWidth int) string {
+	storagePath := config.GetCustomPresetsFilePath()
+	sections := []string{
+		styles.TitleStyle.Render(m.Title),
+		styles.SubtitleStyle.Render("Import presets from a JSON file and merge into your local presets:"),
+		"",
+		styles.DescStyle.Render("📁 Destination storage location:"),
+		styles.MutedItemStyle.Render("  " + storagePath),
+		"",
+		styles.KeyStyle.Render("▶ Source JSON File Path:"),
+		m.ImportPathInput.View(),
+		"",
+		lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.KeyStyle.Render("[Enter]"), styles.DescStyle.Render(" Import & Save Presets  •  "),
+			styles.KeyStyle.Render("[Esc]"), styles.DescStyle.Render(" Cancel"),
+		),
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, sections...)
+}
+
+func (m *ModalState) viewCreatePreset(boxWidth int) string {
+	fields := []struct {
+		Label string
+		View  string
+	}{
+		{"1. Preset Title (e.g. Unity 2024 / Godot 4 / Custom):", m.PresetTitleInput.View()},
+		{"2. Tech Stack Tag (e.g. Game Dev / Enterprise / Mobile Hybrid):", m.PresetTagInput.View()},
+		{"3. Description:", m.PresetDescInput.View()},
+		{"4. Required SDK Packages (comma-separated):", m.PresetPkgsInput.View()},
+		{"5. Recommended AVD Name (optional):", m.PresetAVDInput.View()},
+		{"6. Recommended System Image (optional):", m.PresetImgInput.View()},
+	}
+
+	var sections []string
+	sections = append(sections,
+		styles.TitleStyle.Render(m.Title),
+		styles.SubtitleStyle.Render("Configure a reusable custom toolchain and emulator setup:"),
+		"",
+	)
+
+	for i, f := range fields {
+		lbl := styles.DescStyle.Render(f.Label)
+		if i == m.FocusIndex {
+			lbl = styles.KeyStyle.Render("▶ " + f.Label)
+		}
+		sections = append(sections, lbl, f.View, "")
+	}
+
+	sections = append(sections,
+		lipgloss.JoinHorizontal(lipgloss.Left,
+			styles.KeyStyle.Render("[Tab/Shift+Tab]"), styles.DescStyle.Render(" Switch Field  •  "),
+			styles.KeyStyle.Render("[Enter]"), styles.DescStyle.Render(" Save Custom Preset  •  "),
+			styles.KeyStyle.Render("[Esc]"), styles.DescStyle.Render(" Cancel"),
+		),
+	)
+
+	return lipgloss.JoinVertical(lipgloss.Left, sections...)
 }
 
 func (m *ModalState) viewInstallSDK(boxWidth int) string {
