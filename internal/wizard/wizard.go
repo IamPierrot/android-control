@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/iampierrot/androidctl/internal/android"
 	"github.com/iampierrot/androidctl/internal/config"
+	"github.com/iampierrot/androidctl/internal/ui/components"
 	"github.com/iampierrot/androidctl/internal/ui/styles"
 )
 
@@ -106,10 +107,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		m.progress.Width = msg.Width - 16
-		if m.progress.Width > 55 {
-			m.progress.Width = 55
+		m.progress.Width = max(1, min(55, msg.Width-16))
+
+	case tea.MouseMsg:
+		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && m.width >= 36 && m.height >= 12 {
+			frame, actions, rows := m.setupLayout()
+			x := msg.X - (m.width-lipgloss.Width(frame))/2 - 2
+			y := msg.Y - (m.height-lipgloss.Height(frame))/2 - 1
+			if x >= 0 && x < actions.Width && y >= 0 && y < rows && m.step == StepScopeSelect {
+				switch y {
+				case 3, 4:
+					m.isGlobal = false
+				case 6, 7:
+					m.isGlobal = true
+				}
+			}
+			switch key := actions.KeyAt(x, y-rows); key {
+			case "enter":
+				return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			case "esc":
+				return m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+			case "q":
+				return m, tea.Quit
+			}
 		}
+		return m, nil
 
 	case ProgressMsg:
 		cmd := m.progress.SetPercent(msg.Percent / 100.0)
@@ -244,42 +266,46 @@ func (m Model) startSetupAndDownloadCmd() tea.Cmd {
 
 // View renders the wizard interface
 func (m Model) View() string {
+	if m.width < 36 || m.height < 12 {
+		return styles.FitLine("Enlarge terminal to set up androidctl", m.width)
+	}
+	frame, _, _ := m.setupLayout()
+	view := lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, frame)
+	return styles.PaintScreen(view, m.width, m.height)
+}
+
+func (m Model) setupLayout() (string, components.Controls, int) {
+	width := min(72, m.width-2)
+	actions := components.Controls{Width: width - 4}
 	var content string
-
-	banner := lipgloss.NewStyle().
-		Bold(true).
-		Foreground(lipgloss.Color("#11111b")).
-		Background(styles.ColorSecondary).
-		Padding(0, 2).
-		Render("🤖 androidctl - Android CLI & SDK Setup Wizard")
-
 	switch m.step {
 	case StepWelcome:
 		content = m.viewWelcome()
+		actions.Buttons(components.Button{Label: "Enter Start", Key: "enter"}, components.Button{Label: "q Quit", Key: "q"})
 	case StepPathInput:
+		m.pathInput.Width = actions.Width - 4
 		content = m.viewPathInput()
+		actions.Buttons(components.Button{Label: "Enter Continue", Key: "enter"}, components.Button{Label: "Esc Back", Key: "esc"})
 	case StepScopeSelect:
 		content = m.viewScopeSelect()
+		actions.Buttons(components.Button{Label: "Enter Set up", Key: "enter"}, components.Button{Label: "Esc Back", Key: "esc"})
 	case StepDownloading:
 		content = m.viewDownloading()
+		if m.err != nil {
+			actions.Buttons(components.Button{Label: "q Quit", Key: "q"})
+		}
 	case StepComplete:
 		content = m.viewComplete()
+		actions.Buttons(components.Button{Label: "Enter Open packages", Key: "enter"})
 	}
 
-	frame := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(styles.ColorPrimary).
-		Padding(1, 2).
-		Width(68).
-		Render(content)
-
-	return lipgloss.Place(
-		m.width,
-		m.height,
-		lipgloss.Center,
-		lipgloss.Center,
-		lipgloss.JoinVertical(lipgloss.Center, banner, "", frame),
-	)
+	lines := strings.Split(content, "\n")
+	rows := min(len(lines), m.height-2-len(actions.Lines))
+	for i := range lines[:rows] {
+		lines[i] = styles.FitLine(lines[i], actions.Width)
+	}
+	frame := styles.ModalBox.Width(width - 2).Render(strings.Join(append(lines[:rows], actions.Lines...), "\n"))
+	return frame, actions, rows
 }
 
 func (m Model) viewWelcome() string {
@@ -301,13 +327,6 @@ func (m Model) viewWelcome() string {
 		styles.TextStyle.Render("Android environment variables and fetch the official Android CLI."),
 		"",
 		styles.DescStyle.Render("Download Source: ")+styles.KeyStyle.Render(m.osInfo.DownloadURL),
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[Enter]"),
-			styles.DescStyle.Render(" Start Setup  •  "),
-			styles.KeyStyle.Render("[q]"),
-			styles.DescStyle.Render(" Quit"),
-		),
 	)
 }
 
@@ -324,13 +343,6 @@ func (m Model) viewPathInput() string {
 		fmt.Sprintf("  • %s = %s/avd", styles.KeyStyle.Render("ANDROID_AVD_HOME"), m.pathInput.Value()),
 		fmt.Sprintf("  • %s = %s", styles.KeyStyle.Render("ANDROID_SDK_ROOT"), m.pathInput.Value()),
 		fmt.Sprintf("  • %s = %s", styles.KeyStyle.Render("ANDROID_SDK_HOME"), m.pathInput.Value()),
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[Enter]"),
-			styles.DescStyle.Render(" Continue  •  "),
-			styles.KeyStyle.Render("[Esc]"),
-			styles.DescStyle.Render(" Back"),
-		),
 	)
 }
 
@@ -355,15 +367,6 @@ func (m Model) viewScopeSelect() string {
 		"",
 		globalOpt,
 		styles.DescStyle.Render("      Applies system-wide to all user accounts (may require admin privileges)."),
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[↑/↓/1/2]"),
-			styles.DescStyle.Render(" Select  •  "),
-			styles.KeyStyle.Render("[Enter]"),
-			styles.DescStyle.Render(" Start Download & Setup  •  "),
-			styles.KeyStyle.Render("[Esc]"),
-			styles.DescStyle.Render(" Back"),
-		),
 	)
 }
 
@@ -373,8 +376,6 @@ func (m Model) viewDownloading() string {
 			styles.BadgeDanger.Render("Setup Failed"),
 			"",
 			styles.DangerStyle.Render(m.err.Error()),
-			"",
-			styles.KeyStyle.Render("[q]")+styles.DescStyle.Render(" Quit"),
 		)
 	}
 
@@ -400,18 +401,13 @@ func (m Model) viewComplete() string {
 		fmt.Sprintf("  • ANDROID_HOME:     %s", styles.KeyStyle.Render(m.pathInput.Value())),
 		fmt.Sprintf("  • ANDROID_AVD_HOME: %s/avd", styles.KeyStyle.Render(m.pathInput.Value())),
 		fmt.Sprintf("  • ANDROID CLI:      %s", styles.KeyStyle.Render(m.result.AndroidCliPath)),
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[Enter]"),
-			styles.DescStyle.Render(" Launch Androidctl TUI Dashboard"),
-		),
 	)
 }
 
 // RunWizard launches the setup wizard and blocks until complete
 func RunWizard() (android.EnvConfig, error) {
 	m := New()
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	finalModel, err := p.Run()
 	if err != nil {
 		return android.EnvConfig{}, err

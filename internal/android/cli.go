@@ -263,9 +263,7 @@ func (c *Client) QuickInit(ctx context.Context) PreloadResult {
 			for _, cp := range cached {
 				cp.Path = strings.ReplaceAll(cp.Path, "/", ";")
 				canonical := strings.ToLower(cp.Path)
-				if c.IsPackageInstalled(cp.Path) {
-					cp.Installed = true
-				}
+				cp.Installed = c.IsPackageInstalled(cp.Path)
 				if existing, exists := pkgMap[canonical]; exists {
 					if cp.Installed {
 						existing.Installed = true
@@ -1010,6 +1008,12 @@ func (c *Client) parseAVDConfigFile(iniPath, avdName string) AVDInfo {
 				}
 				if after, ok := strings.CutPrefix(line, "abi.type="); ok {
 					avd.TagABI = after
+				}
+				if after, ok := strings.CutPrefix(line, "image.sysdir.1="); ok {
+					path := strings.ReplaceAll(after, `\`, "/")
+					if _, image, found := strings.Cut("/"+path, "/system-images/"); found {
+						avd.SystemImage = "system-images;" + strings.ReplaceAll(strings.Trim(image, "/"), "/", ";")
+					}
 				}
 				if after, ok := strings.CutPrefix(line, "skin.name="); ok {
 					avd.Skin = after

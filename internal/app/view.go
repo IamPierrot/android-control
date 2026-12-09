@@ -1,171 +1,191 @@
 package app
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/iampierrot/androidctl/internal/ui/components"
 	"github.com/iampierrot/androidctl/internal/ui/styles"
 )
 
-// View renders the TUI Dashboard or Loading Screen
+type paneBounds struct {
+	id            PaneID
+	x, y          int
+	width, height int
+}
+
+type dashboardLayout struct {
+	header, footer components.Controls
+	panes          []paneBounds
+	footerY        int
+}
+
+// Use the same rectangles for rendering, list sizes, and mouse coordinates.
+func (m Model) dashboardLayout() dashboardLayout {
+	header, footer := m.dashboardBars()
+	layout := dashboardLayout{header: header, footer: footer, footerY: m.height - len(footer.Lines)}
+	top := len(header.Lines)
+	height := layout.footerY - top
+
+	switch {
+	case m.width >= 78 && height >= 17:
+		left := (m.width - 1) * 38 / 100
+		right := m.width - left - 1
+		upper := height * 58 / 100
+		lower := height - upper - 1
+		layout.panes = []paneBounds{
+			{PaneInfo, 0, top, left, upper},
+			{PaneSDK, left + 1, top, right, upper},
+			{PaneDevice, 0, top + upper + 1, left, lower},
+			{PanePreset, left + 1, top + upper + 1, right, lower},
+		}
+	case m.width >= 36 && height >= 8:
+		layout.panes = []paneBounds{{m.activePane, 0, top, m.width, height}}
+	}
+	return layout
+}
+
 func (m Model) View() string {
+	return styles.PaintScreen(m.view(), m.width, m.height)
+}
+
+func (m Model) view() string {
 	if m.quitting {
 		return ""
 	}
-
-	// 1. Loading Screen View
+	if m.width < 36 || m.height < 12 {
+		return styles.FitLine("Enlarge terminal to use androidctl", m.width)
+	}
 	if m.state == StateLoading {
-		return m.viewLoading()
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center,
+			styles.FitLine(m.loadingSpinner.View()+" Inspecting local Android SDK…", m.width))
 	}
-
-	// 2. Header Banner
-	logo := lipgloss.NewStyle().
-		Bold(true).
-		Foreground(lipgloss.Color("#11111b")).
-		Background(styles.ColorSecondary).
-		Padding(0, 1).
-		Render("🤖 androidctl")
-
-	title := styles.TitleStyle.Render(" Android CLI & SDK Control Center")
-
-	headerBar := lipgloss.JoinHorizontal(lipgloss.Center,
-		logo,
-		title,
-	)
-
-	var mainContent string
-
-	// 3. Responsive Scaling Layout
-	if m.isSmall {
-		// Small Screen Adaptive Tabbed Full-Pane Mode
-		tabNames := []string{"[1] Info", "[2] SDK", "[3] Devices", "[4] Presets"}
-		var tabs []string
-		for i, t := range tabNames {
-			if PaneID(i) == m.activePane {
-				tabs = append(tabs, styles.HeaderStyle.Render(" "+t+" "))
-			} else {
-				tabs = append(tabs, styles.MutedItemStyle.Render(" "+t+" "))
-			}
+	layout := m.dashboardLayout()
+	dashboard := m.dashboardTitle() + "\n" + styles.DescStyle.Render("Enlarge terminal to show the dashboard")
+	if len(layout.panes) > 0 {
+		body := m.paneView(layout.panes[0].id)
+		if len(layout.panes) == 4 {
+			top := lipgloss.JoinHorizontal(lipgloss.Top, body, " ", m.paneView(PaneSDK))
+			bottom := lipgloss.JoinHorizontal(lipgloss.Top, m.paneView(PaneDevice), " ", m.paneView(PanePreset))
+			body = lipgloss.JoinVertical(lipgloss.Left, top, "", bottom)
 		}
-		navBar := lipgloss.JoinHorizontal(lipgloss.Center, strings.Join(tabs, " "))
-
-		var activeView string
-		switch m.activePane {
-		case PaneInfo:
-			activeView = m.infoPane.View()
-		case PaneSDK:
-			activeView = m.sdkPane.View()
-		case PaneDevice:
-			activeView = m.emulatorPane.View()
-		case PanePreset:
-			activeView = m.presetPane.View()
-		}
-
-		mainContent = lipgloss.JoinVertical(lipgloss.Left,
-			headerBar,
-			"",
-			navBar,
-			"",
-			activeView,
-			"",
-			m.statusBar.View(),
-		)
-	} else {
-		// Standard 2x2 Grid: [1] Info + [2] SDK on Top, [3] Devices & Emulators + [4] Recommended Presets on Bottom
-		topRow := lipgloss.JoinHorizontal(lipgloss.Top,
-			m.infoPane.View(),
-			" ",
-			m.sdkPane.View(),
-		)
-
-		bottomRow := lipgloss.JoinHorizontal(lipgloss.Top,
-			m.emulatorPane.View(),
-			" ",
-			m.presetPane.View(),
-		)
-
-		mainContent = lipgloss.JoinVertical(lipgloss.Left,
-			headerBar,
-			"",
-			topRow,
-			"",
-			bottomRow,
-			"",
-			m.statusBar.View(),
-		)
+		dashboard = lipgloss.JoinVertical(lipgloss.Left, layout.header.View(), body, layout.footer.View())
 	}
-
-	// 4. Render Modal Overlay if active
-	if m.modal.Type != components.ModalNone {
-		modalView := m.modal.View()
-		return lipgloss.Place(
-			m.width,
-			m.height,
-			lipgloss.Center,
-			lipgloss.Center,
-			modalView,
-		)
+	switch {
+	case m.modal.Type != components.ModalNone:
+		return overlay(dashboard, m.modal.View(), m.width, m.height, 1)
+	case m.menu.mode != menuClosed:
+		menu, _ := m.menuView()
+		return overlay(dashboard, menu, m.width, m.height, 0)
+	default:
+		return dashboard
 	}
-
-	return lipgloss.Place(
-		m.width,
-		m.height,
-		lipgloss.Left,
-		lipgloss.Top,
-		mainContent,
-	)
 }
 
-func (m Model) viewLoading() string {
-	boxWidth := 68
-	if m.width-4 < boxWidth && m.width > 20 {
-		boxWidth = m.width - 4
+func overlay(dashboard, dialog string, width, height, topInset int) string {
+	canvas := lipgloss.Place(width, height, lipgloss.Left, lipgloss.Top, dashboard)
+	lines := strings.Split(canvas, "\n")
+	dialogWidth, dialogHeight := lipgloss.Size(dialog)
+	left := max(0, width-dialogWidth) / 2
+	top := topInset + max(0, height-topInset-dialogHeight)/2
+	right := left + dialogWidth
+	for i, line := range strings.Split(dialog, "\n") {
+		y := top + i
+		if y >= len(lines) {
+			break
+		}
+		before := ansi.Cut(lines[y], 0, left)
+		after := ansi.Cut(lines[y], right, width)
+		// A wide character can straddle a dialog edge.
+		lines[y] = before + strings.Repeat(" ", max(0, left-lipgloss.Width(before))) +
+			line + strings.Repeat(" ", max(0, width-right-lipgloss.Width(after))) + after
 	}
+	return strings.Join(lines, "\n")
+}
 
-	logo := lipgloss.NewStyle().
-		Bold(true).
-		Foreground(lipgloss.Color("#11111b")).
-		Background(styles.ColorSecondary).
-		Padding(0, 2).
-		Render("🤖 Android Controller")
+func (m Model) paneView(id PaneID) string {
+	switch id {
+	case PaneSDK:
+		return m.sdkPane.View()
+	case PaneDevice:
+		return m.emulatorPane.View()
+	case PanePreset:
+		return m.presetPane.View()
+	case PaneInfo:
+		return m.infoPane.View()
+	}
+	return ""
+}
 
-	title := styles.TitleStyle.Render(" Android CLI Control Center")
+func (m Model) dashboardTitle() string {
+	title := m.statusBar.ActivePaneTitle
+	if m.activePane == PaneSDK && m.sdkPane.GroupTitle != "" {
+		title += "  /  " + m.sdkPane.GroupTitle
+	}
+	title = styles.TitleStyle.Render("androidctl") + "  /  " + styles.TextStyle.Render(title)
+	theme := string(m.appearance.Theme)
+	if gap := m.width - lipgloss.Width(title) - lipgloss.Width(theme); gap >= 3 && theme != "" {
+		title += strings.Repeat(" ", gap) + styles.DescStyle.Render(theme)
+	}
+	return styles.FitLine(title, m.width)
+}
 
-	header := lipgloss.JoinHorizontal(lipgloss.Center, logo, "  ", title)
-
-	spinnerLine := fmt.Sprintf(" %s %s", m.loadingSpinner.View(), styles.TextStyle.Render(m.loadingStatus))
-
-	step1 := styles.BadgeSuccess.Render("✓") + styles.TextStyle.Render(" Verifying Environment Variables (ANDROID_HOME, PATH)")
-	step2 := styles.BadgeSuccess.Render("✓") + styles.TextStyle.Render(" Inspecting Local SDK Packages & Configured AVDs")
-	step3 := m.loadingSpinner.View() + " " + styles.SecondaryStyle.Render("Querying available packages (Need internet connection)...")
-
-	footer := styles.DescStyle.Render("Please wait a moment while we synchronize data from Android CLI...")
-
-	cardContent := lipgloss.JoinVertical(lipgloss.Left,
-		header,
-		"",
-		styles.SubtitleStyle.Render("Initializing Control Center..."),
-		"",
-		spinnerLine,
-		"",
-		step1,
-		step2,
-		step3,
-		"",
-		footer,
+func (m Model) dashboardBars() (header, footer components.Controls) {
+	header.Width, footer.Width = m.width, m.width
+	header.Line(m.dashboardTitle())
+	tab := func(label, shortcut string, pane PaneID) components.Button {
+		if m.activePane == pane {
+			label = "*" + label
+		}
+		return components.Button{Label: label, Key: shortcut}
+	}
+	header.Buttons(
+		tab("1 Info", "1", PaneInfo),
+		tab("2 Packages", "2", PaneSDK),
+		tab("3 Devices", "3", PaneDevice),
+		tab("4 Presets", "4", PanePreset),
 	)
 
-	card := styles.ModalBox.
-		Width(boxWidth).
-		Render(cardContent)
-
-	return lipgloss.Place(
-		m.width,
-		m.height,
-		lipgloss.Center,
-		lipgloss.Center,
-		card,
+	actions := m.paneActions()
+	if len(actions) == 0 {
+		footer.Line(styles.DescStyle.Render("Tab or 1–4 to focus a pane"))
+	} else {
+		footer.Buttons(actions...)
+	}
+	footer.Buttons(
+		components.Button{Label: "Ctrl+P Menu", Key: "commands"},
+		components.Button{Label: "t Theme", Key: "t"},
+		components.Button{Label: "r Refresh", Key: "r"},
+		components.Button{Label: "? Help", Key: "?"},
+		components.Button{Label: "q Quit", Key: "q"},
 	)
+	footer.Line(m.statusBar.View())
+	return header, footer
+}
+
+func (m Model) paneActions() []components.Button {
+	switch m.activePane {
+	case PaneSDK:
+		actions := []components.Button{
+			{Label: "i Install", Key: "i"}, {Label: "u Update", Key: "u"},
+			{Label: "d Remove", Key: "d"}, {Label: "b Browse", Key: "b"}, {Label: "v New device", Key: "v"},
+		}
+		if m.sdkPane.GroupTitle != "" {
+			actions = append(actions, components.Button{Label: "Esc Back", Key: "back"})
+		}
+		return actions
+	case PaneDevice:
+		return []components.Button{
+			{Label: "c New", Key: "c"}, {Label: "s Start", Key: "s"}, {Label: "k Stop", Key: "k"},
+			{Label: "w Wipe", Key: "w"}, {Label: "d Delete", Key: "d"}, {Label: "p Image", Key: "p"},
+		}
+	case PanePreset:
+		return []components.Button{
+			{Label: "i Install", Key: "i"}, {Label: "n New", Key: "n"}, {Label: "e Export", Key: "e"},
+			{Label: "m Import", Key: "m"}, {Label: "d Delete", Key: "d"},
+			{Label: "p Packages", Key: "p"}, {Label: "v Device", Key: "v"},
+		}
+	}
+	return nil
 }

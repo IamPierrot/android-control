@@ -2,8 +2,8 @@ package components
 
 import (
 	"fmt"
+	"strings"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/iampierrot/androidctl/internal/android"
 	"github.com/iampierrot/androidctl/internal/ui/styles"
 )
@@ -28,70 +28,35 @@ func (p *InfoPane) View() string {
 		boxStyle = styles.ActivePane
 	}
 
-	innerWidth := max(p.Width-4, 15)
-
-	var header string
-	if innerWidth < 38 {
-		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("ℹ️  [1] Info"),
-			" ",
-			styles.BadgeInfo.Render("Live"),
-		)
-	} else {
-		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("ℹ️  [1] Environment & Info"),
-			"  ",
-			styles.BadgeInfo.Render("Live Metrics"),
-		)
+	innerWidth := p.Width - 4
+	heading := paneHeading(innerWidth, "1  Environment", "Local", p.IsActive)
+	labelStyle := styles.SubtitleStyle.Width(9)
+	row := func(label, value string) string {
+		if value == "" {
+			value = "—"
+		}
+		return styles.FitLine(labelStyle.Render(label)+styles.TextStyle.Render(value), innerWidth)
 	}
-
-	labelW := 15
-	if innerWidth < 38 {
-		labelW = 12
-	}
-	labelStyle := lipgloss.NewStyle().Bold(true).Foreground(styles.ColorCyan).Width(labelW)
-	valStyle := lipgloss.NewStyle().Foreground(styles.ColorText)
-	metricLabel := lipgloss.NewStyle().Bold(true).Foreground(styles.ColorSecondary).Width(labelW)
-
-	maxValWidth := max(innerWidth-labelW-2, 6)
 
 	rows := []string{
-		fmt.Sprintf("%s %s", labelStyle.Render("Host OS:"), valStyle.Render(styles.Truncate(p.Info.OS, maxValWidth))),
-		fmt.Sprintf("%s %s", labelStyle.Render("Path:"), styles.KeyStyle.Render(styles.Truncate(p.Info.InstallPath, maxValWidth))),
-		fmt.Sprintf("%s %s", labelStyle.Render("SDK_HOME:"), valStyle.Render(styles.Truncate(p.Info.AndroidHome, maxValWidth))),
-		fmt.Sprintf("%s %s", labelStyle.Render("AVD_HOME:"), valStyle.Render(styles.Truncate(p.Info.AndroidAvdHome, maxValWidth))),
-		fmt.Sprintf("%s %s", labelStyle.Render("SDK_ROOT:"), valStyle.Render(styles.Truncate(p.Info.AndroidSdkRoot, maxValWidth))),
-		fmt.Sprintf("%s %s", labelStyle.Render("CLI Ver:"), valStyle.Render(styles.Truncate(p.Info.AndroidCliVer, maxValWidth))),
-		fmt.Sprintf("%s %s", labelStyle.Render("Java:"), valStyle.Render(styles.Truncate(p.Info.JavaVersion, maxValWidth))),
-		"",
-		"Aggregated Stats:",
-		fmt.Sprintf("%s %s", metricLabel.Render("Installed:"), styles.BadgeSuccess.Render(fmt.Sprintf("%d pkgs", p.Info.InstalledSDKs))),
-		fmt.Sprintf("%s %s", metricLabel.Render("AVDs:"), styles.BadgeInfo.Render(fmt.Sprintf("%d devs", p.Info.TotalAVDs))),
-		fmt.Sprintf("%s %s", metricLabel.Render("Emulators:"), styles.BadgePurple.Render(fmt.Sprintf("%d run", p.Info.ActiveEmus))),
-		fmt.Sprintf("%s %s", metricLabel.Render("Disk Size:"), valStyle.Render(p.Info.DiskUsage)),
+		heading,
+		row("SDK", fmt.Sprintf("%d installed", p.Info.InstalledSDKs)),
+		row("Devices", fmt.Sprintf("%d running / %d", p.Info.ActiveEmus, p.Info.TotalAVDs)),
+		row("Disk", p.Info.DiskUsage),
+		row("Java", p.Info.JavaVersion),
+		row("CLI", p.Info.AndroidCliVer),
+		row("Host", p.Info.OS),
+		row("SDK path", p.Info.InstallPath),
+		row("AVD path", p.Info.AndroidAvdHome),
+		row("SDK root", p.Info.AndroidSdkRoot),
 	}
 
-	maxLines := max(p.Height-4, 1)
-	if len(rows) > maxLines {
-		rows = rows[:maxLines]
-	}
-
-	for i := range rows {
-		rows[i] = styles.FitLine(rows[i], innerWidth)
-	}
-
-	header = styles.FitLine(header, innerWidth)
-
-	content := lipgloss.JoinVertical(lipgloss.Left,
-		header,
-		"",
-		lipgloss.JoinVertical(lipgloss.Left, rows...),
-	)
+	content := strings.Join(rows[:min(len(rows), p.Height-2)], "\n")
 
 	return boxStyle.
-		Width(p.Width).
+		Width(p.Width - 2).
 		MaxWidth(p.Width).
-		Height(p.Height).
+		Height(p.Height - 2).
 		MaxHeight(p.Height).
 		Render(content)
 }

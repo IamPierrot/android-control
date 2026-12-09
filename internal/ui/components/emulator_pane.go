@@ -50,6 +50,17 @@ func (p *EmulatorPane) SelectedAVD() *android.AVDInfo {
 	return &p.AVDs[p.Cursor]
 }
 
+func (p *EmulatorPane) visibleAVDs() (start, end int) {
+	return pageBounds(p.Cursor, len(p.AVDs), p.Height-3)
+}
+
+func (p *EmulatorPane) SelectRow(y int) {
+	start, end := p.visibleAVDs()
+	if index := start + y - 2; y >= 2 && index < end {
+		p.Cursor = index
+	}
+}
+
 // View renders the Emulator Manager pane with strict bounds
 func (p *EmulatorPane) View() string {
 	boxStyle := styles.InactivePane
@@ -57,109 +68,42 @@ func (p *EmulatorPane) View() string {
 		boxStyle = styles.ActivePane
 	}
 
-	innerWidth := max(p.Width-4, 15)
-
-	var header string
-	if innerWidth < 40 {
-		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("📱 [3] Devices"),
-			" ",
-			styles.BadgePurple.Render(fmt.Sprintf("%d", len(p.AVDs))),
-		)
-	} else if innerWidth < 55 {
-		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("📱 [3] Devices & Emulators"),
-			" ",
-			styles.BadgePurple.Render(fmt.Sprintf("%d Run • %d Dev", len(p.Emulators), len(p.AVDs))),
-		)
-	} else {
-		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("📱 [3] Virtual Devices & Emulators"),
-			"  ",
-			styles.BadgePurple.Render(fmt.Sprintf("%d Running • %d Configured", len(p.Emulators), len(p.AVDs))),
-		)
-	}
-
-	var rows []string
+	innerWidth := p.Width - 4
+	heading := paneHeading(innerWidth, "3  Devices", fmt.Sprintf("%d running", len(p.Emulators)), p.IsActive)
+	rows := []string{heading}
 
 	if len(p.AVDs) == 0 {
 		rows = append(rows,
-			"",
-			styles.MutedItemStyle.Render("No Virtual Devices created yet."),
-			styles.DescStyle.Render("Press [c] to create a new AVD."),
+			styles.DescStyle.Render("No virtual devices yet."),
+			styles.DescStyle.Render("Press c to create one."),
 		)
 	} else {
-		for i, avd := range p.AVDs {
-			statusIcon := "⚪"
-			statusText := "STOPPED"
+		start, end := p.visibleAVDs()
+		for i := start; i < end; i++ {
+			avd := p.AVDs[i]
+			status := styles.DescStyle.Render("Stopped")
 			if avd.IsRunning {
-				statusIcon = "🟢"
-				statusText = "RUN:" + avd.SerialPort
+				status = styles.BadgeSuccess.Render("Running")
 			}
 
-			cleanName := strings.ReplaceAll(strings.ReplaceAll(avd.Name, "\r", ""), "\n", "")
-			cleanTarget := strings.ReplaceAll(strings.ReplaceAll(avd.Target, "\r", ""), "\n", "")
-
-			nameLen := 15
-			if innerWidth < 38 {
-				nameLen = 10
+			nameWidth := innerWidth - 2 - lipgloss.Width(status) - 2
+			name := styles.Truncate(avd.Name, nameWidth)
+			if innerWidth >= 42 {
+				detail := avd.Target
+				if avd.IsRunning && avd.SerialPort != "" {
+					detail = avd.SerialPort
+				}
+				name = styles.Truncate(avd.Name, nameWidth/2) + "  " + styles.DescStyle.Render(detail)
 			}
-			displayName := styles.Truncate(cleanName, nameLen)
-
-			availTargetLen := innerWidth - nameLen - len(statusText) - 8
-			if availTargetLen < 4 {
-				availTargetLen = 4
-			}
-			displayTarget := styles.Truncate(cleanTarget, availTargetLen)
-
-			line := fmt.Sprintf("%s %-15s %-10s %s", statusIcon, displayName, statusText, styles.DescStyle.Render(displayTarget))
-			line = styles.FitLine(line, innerWidth-2)
-
-			if i == p.Cursor && p.IsActive {
-				rows = append(rows, styles.SelectedItemStyle.Render("▶ "+line))
-			} else {
-				rows = append(rows, styles.ItemStyle.Render("  "+line))
-			}
+			name = lipgloss.NewStyle().Width(nameWidth).Render(styles.FitLine(name, nameWidth))
+			rows = append(rows, paneRow(name+"  "+status, i == p.Cursor && p.IsActive))
 		}
 	}
 
-	var hints string
-	if innerWidth < 45 {
-		hints = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[s]"), styles.DescStyle.Render(" Run "),
-			styles.KeyStyle.Render("[k]"), styles.DescStyle.Render(" Stop "),
-			styles.KeyStyle.Render("[c]"), styles.DescStyle.Render(" New "),
-			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Del"),
-		)
-	} else {
-		hints = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[s]"), styles.DescStyle.Render(" Launch  "),
-			styles.KeyStyle.Render("[k]"), styles.DescStyle.Render(" Stop  "),
-			styles.KeyStyle.Render("[c]"), styles.DescStyle.Render(" Create AVD  "),
-			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Delete  "),
-			styles.KeyStyle.Render("[w]"), styles.DescStyle.Render(" Wipe"),
-		)
-	}
-	hints = styles.FitLine(hints, innerWidth)
-	header = styles.FitLine(header, innerWidth)
-
-	maxLines := max(p.Height-6, 1)
-	if len(rows) > maxLines {
-		rows = rows[:maxLines]
-	}
-
-	content := lipgloss.JoinVertical(lipgloss.Left,
-		header,
-		"",
-		strings.Join(rows, "\n"),
-		"",
-		hints,
-	)
-
 	return boxStyle.
-		Width(p.Width).
+		Width(p.Width - 2).
 		MaxWidth(p.Width).
-		Height(p.Height).
+		Height(p.Height - 2).
 		MaxHeight(p.Height).
-		Render(content)
+		Render(strings.Join(rows, "\n"))
 }

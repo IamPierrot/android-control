@@ -103,14 +103,18 @@ If `androidctl` detects that the Android SDK or official Android CLI suite is no
 
 ---
 
-### 3. TUI Dashboard Layout
+### 3. Package Manager and Tools
 
-Once initialized, `androidctl` opens an interactive 4-pane control center:
+`androidctl` opens a four-pane dashboard with **Packages** focused. Click a pane or use `Tab` or `1`–`4` to focus it; its actions appear at the bottom. The mouse wheel scrolls the pane under the pointer. When space is limited, only the focused pane is shown. The app uses your terminal's background.
+
+Click **Ctrl+P Menu** or press `Ctrl+P` to search commands, then click a result or use the arrow keys and `Enter`. Click **Theme** or press `t` to switch between **Catppuccin**, **Dark**, and **Light**. Turn off **Use terminal background** to apply the selected theme's own background. Appearance is remembered between runs.
 
 - **[1] Info & Environment:** Real-time metrics including detected OS, `ANDROID_HOME`, `ANDROID_AVD_HOME`, Java runtime, CLI status, and SDK disk space consumption.
-- **[2] SDK Manager:** Browse, search, install, update, and remove Android SDK packages (platforms, build-tools, system-images, platform-tools, emulator, cmdline-tools, NDK, CMake).
-- **[3] Virtual Devices & Emulators:** Unified device management quadrant. Lists running emulator instances (`RUN:emulator-5554`) alongside configured virtual devices (`STOPPED`). Start (`s`), stop (`k`), create (`c`), delete (`d`), and cold-boot (`w`).
+- **[2] Packages:** Search the SDK catalog, filter by installation status, and install, update, or remove packages. Choose **New device** on an installed system image to create an AVD with that image preselected.
+- **[3] Virtual Devices & Emulators:** Lists running emulators alongside configured virtual devices. Start (`s`), stop (`k`), create (`c`), delete (`d`), and cold-boot (`w`).
 - **[4] Recommended Presets & Quick Install:** Curated development presets for **React Native**, **C++ Native (NDK & CMake)**, **.NET MAUI**, **Flutter**, and **Android Native (Kotlin/Compose)**. Press `Enter` or `i` to one-click install all missing SDK packages and automatically configure recommended AVDs!
+
+In **Devices**, choose **Image** to find the selected device's SDK image. In **Presets**, choose **Packages** to see its dependencies or **Device** to jump to its AVD. Use **Back** to return from a linked package list.
 
 ---
 
@@ -122,16 +126,20 @@ Once initialized, `androidctl` opens an interactive 4-pane control center:
 | `Tab` / `Shift+Tab` | Cycle focus between panes (`[1]` → `[2]` → `[3]` → `[4]`) |
 | `1`, `2`, `3`, `4` | Jump directly to Pane 1, 2, 3, or 4 |
 | `↑` / `↓` | Navigate through items in the active pane |
-| `PgUp` / `PgDn` | Fast-scroll lists |
+| `PgUp` / `PgDn` | Page through SDK packages |
 | `r` | Refresh all data from Android CLI and filesystem |
+| `Ctrl+P` | Open the searchable command palette |
+| `t` | Open the theme picker |
 | `?` | Open Keybindings Reference Modal |
 | `q` / `Ctrl+C` | Quit `androidctl` |
 
 #### [2] SDK Manager Controls
 | Key | Action |
 | --- | --- |
-| `/` or `f` | **Live Search / Filter:** Type to filter packages in real time by name, category, or API version. Press `Enter` to confirm, `Esc` to clear. |
-| `i` | **Install Component:** Open the interactive SDK installer modal. Automatically points to the selected package, excludes already-installed components, and allows custom package names. |
+| `/` or `f` | **Search:** Filter packages as you type. Press `Enter` to keep the search or `Esc` to clear it. |
+| `a` | **Installation status:** Cycle between All, Installed, and Available. |
+| `i` or `Enter` | **Install:** Confirm installation of the selected available package. |
+| `b` | **Browse:** Browse recommendations or enter a custom package name. |
 | `u` | **Update Component:** Update the selected SDK package to the latest version via `android.exe sdk update`. |
 | `d` | **Remove Component:** Safely uninstall and clean up the selected SDK package from disk. |
 
@@ -169,8 +177,7 @@ Once initialized, `androidctl` opens an interactive 4-pane control center:
 1. Press `2` to focus on the **[2] SDK Manager** pane.
 2. Press `/` or `f` and type (e.g. `ndk`, `platforms;android-35`, or `build-tools`).
 3. Press `Enter` to confirm your search.
-4. Press `i` to open the **SDK Installer Modal**. You can choose from recommended categories (*Platforms*, *Build Tools*, *System Images*, *Essentials*) or type any custom package string.
-5. Press `Enter` to start the download and installation.
+4. Select a package and press `i`, then confirm to install it. Press `b` to browse recommendations or enter a custom package name.
 
 #### C. Running & Managing Virtual Devices
 1. In Pane `[3]`, select your virtual device.

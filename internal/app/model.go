@@ -34,7 +34,6 @@ type Model struct {
 	state      AppState
 	width      int
 	height     int
-	isSmall    bool
 	activePane PaneID
 	quitting   bool
 
@@ -45,28 +44,33 @@ type Model struct {
 
 	client *android.Client
 
-	infoPane     components.InfoPane
-	sdkPane      components.SDKPane
-	emulatorPane components.EmulatorPane
-	presetPane   components.PresetPane
-	statusBar    components.StatusBar
-	modal        components.ModalState
+	infoPane      components.InfoPane
+	sdkPane       components.SDKPane
+	emulatorPane  components.EmulatorPane
+	presetPane    components.PresetPane
+	statusBar     components.StatusBar
+	modal         components.ModalState
+	pendingTarget string
+	linkedFrom    PaneID
+	refreshID     int
+	appearance    config.Appearance
+	menu          quickMenu
 }
 
 // NewModel creates an initialized main application model
-func NewModel(sdkPath string) Model {
+func NewModel(sdkPath string, appearance config.Appearance) Model {
 	cli := android.NewClient(sdkPath)
 
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 	sp.Style = lipgloss.NewStyle().Foreground(styles.ColorSecondary)
 
-	return Model{
+	model := Model{
 		state:          StateLoading,
 		loadingSpinner: sp,
 		loadingStep:    1,
 		loadingStatus:  "Synchronizing Android SDK & querying available packages...",
-		activePane:     PaneInfo,
+		activePane:     PaneSDK,
 		client:         cli,
 		infoPane:       components.NewInfoPane(),
 		sdkPane:        components.NewSDKPane(),
@@ -74,5 +78,8 @@ func NewModel(sdkPath string) Model {
 		presetPane:     components.NewPresetPane(),
 		statusBar:      components.NewStatusBar(),
 		modal:          components.NewModalState(),
+		appearance:     appearance,
 	}
+	model.updateActivePaneFocus()
+	return model
 }

@@ -1,10 +1,28 @@
 package android
 
 import (
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestAVDSystemImagePackage(t *testing.T) {
+	dir := t.TempDir()
+	ini := filepath.Join(dir, "Test.ini")
+	if err := os.WriteFile(ini, []byte("path="+dir), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config := `image.sysdir.1=system-images\android-35\google_apis\x86_64\`
+	if err := os.WriteFile(filepath.Join(dir, "config.ini"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	device := (&Client{}).parseAVDConfigFile(ini, "Test")
+	if want := "system-images;android-35;google_apis;x86_64"; device.SystemImage != want {
+		t.Fatalf("system image = %q, want %q", device.SystemImage, want)
+	}
+}
 
 func TestDetectOS(t *testing.T) {
 	osInfo := DetectOS()

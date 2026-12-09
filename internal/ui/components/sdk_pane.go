@@ -8,487 +8,270 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/iampierrot/androidctl/internal/android"
-	"github.com/iampierrot/androidctl/internal/config"
 	"github.com/iampierrot/androidctl/internal/ui/styles"
 )
 
-// SDKPane represents the SDK Manager quadrant with virtualized scrolling, lazy loading, and live search/filter
+type PackageScope int
+
+const (
+	AllPackages PackageScope = iota
+	InstalledPackages
+	AvailablePackages
+)
+
 type SDKPane struct {
 	Packages     []android.SDKPackage
 	Filtered     []android.SDKPackage
+	Scope        PackageScope
+	GroupTitle   string
+	group        map[string]bool
 	Filter       string
 	FilterInput  textinput.Model
 	IsFiltering  bool
 	Cursor       int
 	ScrollOffset int
-	LoadedLimit  int // Lazy load threshold
 	IsActive     bool
-	IsSyncing    bool // Background sync in progress
+	IsSyncing    bool
 	Width        int
 	Height       int
 }
 
-// NewSDKPane creates a new SDKPane with interactive filter input
 func NewSDKPane() SDKPane {
-	ti := textinput.New()
-	ti.Placeholder = "type package name, category or API..."
-	ti.Prompt = "🔍 "
-	ti.PromptStyle = lipgloss.NewStyle().Foreground(styles.ColorSecondary)
-	ti.TextStyle = lipgloss.NewStyle().Foreground(styles.ColorPrimary)
-	ti.CharLimit = 48
-
-	return SDKPane{
-		Cursor:       0,
-		ScrollOffset: 0,
-		LoadedLimit:  config.InitialSDKBatch,
-		IsSyncing:    false,
-		FilterInput:  ti,
-		IsFiltering:  false,
-	}
+	input := textinput.New()
+	input.Prompt = ""
+	input.Placeholder = "Search packages"
+	input.CharLimit = 100
+	return SDKPane{FilterInput: input}
 }
 
-// StartFilter activates interactive search input mode
-func (p *SDKPane) StartFilter() {
+func (p *SDKPane) StartFilter() tea.Cmd {
 	p.IsFiltering = true
-	p.FilterInput.Focus()
-	p.FilterInput.SetValue(p.Filter)
+	return p.FilterInput.Focus()
 }
 
-// StopFilter deactivates interactive search input mode
 func (p *SDKPane) StopFilter(clear bool) {
 	p.IsFiltering = false
 	p.FilterInput.Blur()
 	if clear {
 		p.Filter = ""
 		p.FilterInput.SetValue("")
-		p.ApplyFilter()
+		p.applyFilter()
 	}
 }
 
-// UpdateFilter handles key input when typing into filter bar
 func (p *SDKPane) UpdateFilter(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	p.FilterInput, cmd = p.FilterInput.Update(msg)
-	p.Filter = p.FilterInput.Value()
-	p.ApplyFilter()
+	if query := p.FilterInput.Value(); query != p.Filter {
+		p.Filter = query
+		p.applyFilter()
+	}
 	return cmd
 }
 
-// CanonicalPackageKey returns normalized unique key for deduplicating packages
 func CanonicalPackageKey(path string) string {
-	k := strings.ToLower(strings.TrimSpace(path))
-	k = strings.ReplaceAll(k, "/", ";")
-	return k
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(path), "/", ";"))
 }
 
-// SetPackages updates package list, performs deep deduplication, and preserves installed states
-func (p *SDKPane) SetPackages(pkgs []android.SDKPackage) {
-	pkgMap := make(map[string]android.SDKPackage)
-	var orderedKeys []string
-
-	// First record existing packages
-	for _, existing := range p.Packages {
-		key := CanonicalPackageKey(existing.Path)
-		if _, exists := pkgMap[key]; !exists {
-			orderedKeys = append(orderedKeys, key)
-		}
-		pkgMap[key] = existing
-	}
-
-	// Merge incoming packages
-	for _, incoming := range pkgs {
-		key := CanonicalPackageKey(incoming.Path)
-		if existing, exists := pkgMap[key]; exists {
-			// Merge fields: prioritize Installed status and location
-			if incoming.Installed {
+func (p *SDKPane) SetPackages(packages []android.SDKPackage) {
+	p.Packages = make([]android.SDKPackage, 0, len(packages))
+	indices := make(map[string]int, len(packages))
+	for _, pkg := range packages {
+		pkg.Path = strings.ReplaceAll(pkg.Path, "/", ";")
+		key := CanonicalPackageKey(pkg.Path)
+		if index, found := indices[key]; found {
+			existing := &p.Packages[index]
+			if pkg.Installed {
 				existing.Installed = true
-				if incoming.Location != "" {
-					existing.Location = incoming.Location
+				if pkg.Location != "" {
+					existing.Location = pkg.Location
 				}
-				if incoming.Size != "" {
-					existing.Size = incoming.Size
+				if pkg.Size != "" {
+					existing.Size = pkg.Size
 				}
 			}
-			if existing.Description == "" && incoming.Description != "" {
-				existing.Description = incoming.Description
+			if existing.Description == "" {
+				existing.Description = pkg.Description
 			}
-			if (existing.Version == "" || existing.Version == "Latest") && incoming.Version != "" {
-				existing.Version = incoming.Version
+			if existing.Version == "" || existing.Version == "Latest" {
+				existing.Version = pkg.Version
 			}
-			pkgMap[key] = existing
-		} else {
-			orderedKeys = append(orderedKeys, key)
-			pkgMap[key] = incoming
+			continue
 		}
+		indices[key] = len(p.Packages)
+		p.Packages = append(p.Packages, pkg)
 	}
-
-	var merged []android.SDKPackage
-	for _, k := range orderedKeys {
-		item := pkgMap[k]
-		// Standardize displayed path format
-		item.Path = strings.ReplaceAll(item.Path, "/", ";")
-		merged = append(merged, item)
-	}
-
-	p.Packages = merged
-	p.LoadedLimit = config.InitialSDKBatch
-	p.ApplyFilter()
+	p.applyFilter()
 }
 
-// AppendPackages progressively merges newly discovered packages from background stream
-func (p *SDKPane) AppendPackages(newPkgs []android.SDKPackage) {
-	pkgMap := make(map[string]int)
-	for i, existing := range p.Packages {
-		key := CanonicalPackageKey(existing.Path)
-		pkgMap[key] = i
-	}
+func (p *SDKPane) SetScope(scope PackageScope) {
+	p.Scope = scope
+	p.applyFilter()
+}
 
-	added := false
-	for _, np := range newPkgs {
-		key := CanonicalPackageKey(np.Path)
-		np.Path = strings.ReplaceAll(np.Path, "/", ";")
-		if idx, exists := pkgMap[key]; exists {
-			// Update existing item if incoming is marked installed
-			if np.Installed && !p.Packages[idx].Installed {
-				p.Packages[idx].Installed = true
-				if np.Location != "" {
-					p.Packages[idx].Location = np.Location
-				}
-				added = true
-			}
-		} else {
-			p.Packages = append(p.Packages, np)
-			pkgMap[key] = len(p.Packages) - 1
-			added = true
+func (p *SDKPane) SetGroup(title string, paths []string) {
+	p.GroupTitle = title
+	p.group = make(map[string]bool, len(paths))
+	for _, path := range paths {
+		p.group[CanonicalPackageKey(path)] = true
+	}
+	p.applyFilter()
+}
+
+func (p *SDKPane) applyFilter() {
+	selectedKey := ""
+	if selected := p.SelectedPackage(); selected != nil {
+		selectedKey = CanonicalPackageKey(selected.Path)
+	}
+	query := strings.ToLower(strings.TrimSpace(p.Filter))
+	p.Filtered = make([]android.SDKPackage, 0, len(p.Packages))
+	p.Cursor = 0
+	for _, pkg := range p.Packages {
+		key := CanonicalPackageKey(pkg.Path)
+		if p.GroupTitle != "" && !p.group[key] {
+			continue
 		}
-	}
-
-	if added {
-		p.ApplyFilter()
-	}
-}
-
-// ApplyFilter filters the package list by query and adjusts bounds
-func (p *SDKPane) ApplyFilter() {
-	if strings.TrimSpace(p.Filter) == "" {
-		p.Filtered = p.Packages
-	} else {
-		query := strings.ToLower(strings.TrimSpace(p.Filter))
-		var res []android.SDKPackage
-		for _, pkg := range p.Packages {
-			if strings.Contains(strings.ToLower(pkg.Path), query) ||
-				strings.Contains(strings.ToLower(pkg.Description), query) ||
-				strings.Contains(strings.ToLower(string(pkg.Category)), query) ||
-				strings.Contains(strings.ToLower(pkg.Version), query) {
-				res = append(res, pkg)
-			}
+		if (p.Scope == InstalledPackages && !pkg.Installed) || (p.Scope == AvailablePackages && pkg.Installed) {
+			continue
 		}
-		p.Filtered = res
-	}
-
-	total := len(p.Filtered)
-	if p.LoadedLimit > total {
-		p.LoadedLimit = total
-	}
-	if p.LoadedLimit < config.InitialSDKBatch && total >= config.InitialSDKBatch {
-		p.LoadedLimit = config.InitialSDKBatch
-	}
-
-	if p.Cursor >= total {
-		p.Cursor = max(total-1, 0)
-	}
-	if p.Cursor < 0 {
-		p.Cursor = 0
-	}
-	p.adjustScroll()
-}
-
-// Next moves cursor down and lazy-loads more items if approaching limit
-func (p *SDKPane) Next() {
-	total := len(p.Filtered)
-	if total == 0 {
-		return
-	}
-
-	if p.Cursor < total-1 {
-		p.Cursor++
-		// Lazy-load more items when cursor gets close to currently loaded limit
-		if p.Cursor >= p.LoadedLimit-3 && p.LoadedLimit < total {
-			p.LoadedLimit += config.LoadMoreBatch
-			if p.LoadedLimit > total {
-				p.LoadedLimit = total
-			}
+		if query != "" &&
+			!strings.Contains(strings.ToLower(pkg.Path), query) &&
+			!strings.Contains(strings.ToLower(pkg.Description), query) &&
+			!strings.Contains(strings.ToLower(string(pkg.Category)), query) &&
+			!strings.Contains(strings.ToLower(pkg.Version), query) {
+			continue
 		}
-	} else {
-		p.Cursor = 0
-	}
-
-	p.adjustScroll()
-}
-
-// Prev moves cursor up
-func (p *SDKPane) Prev() {
-	total := len(p.Filtered)
-	if total == 0 {
-		return
-	}
-
-	if p.Cursor > 0 {
-		p.Cursor--
-	} else {
-		p.Cursor = total - 1
-		p.LoadedLimit = total
-	}
-
-	p.adjustScroll()
-}
-
-// PageDown scrolls down by page height
-func (p *SDKPane) PageDown() {
-	total := len(p.Filtered)
-	if total == 0 {
-		return
-	}
-	p.Cursor += 8
-	if p.Cursor >= total {
-		p.Cursor = total - 1
-	}
-	if p.Cursor >= p.LoadedLimit-3 && p.LoadedLimit < total {
-		p.LoadedLimit += config.LoadMoreBatch
-		if p.LoadedLimit > total {
-			p.LoadedLimit = total
+		if key == selectedKey {
+			p.Cursor = len(p.Filtered)
 		}
+		p.Filtered = append(p.Filtered, pkg)
 	}
-	p.adjustScroll()
+	p.Move(0)
 }
 
-// PageUp scrolls up by page height
-func (p *SDKPane) PageUp() {
-	p.Cursor -= 8
-	if p.Cursor < 0 {
-		p.Cursor = 0
-	}
-	p.adjustScroll()
+func (p *SDKPane) Resize(width, height int) {
+	p.Width, p.Height = width, height
+	p.FilterInput.Width = max(1, width-15)
+	p.Move(0)
 }
 
-func (p *SDKPane) adjustScroll() {
-	visibleRows := p.Height - 6
-	if p.IsFiltering || p.Filter != "" {
-		visibleRows -= 2
-	}
-	if visibleRows < 1 {
-		visibleRows = 1
-	}
-
-	if p.Cursor < p.ScrollOffset {
-		p.ScrollOffset = p.Cursor
-	} else if p.Cursor >= p.ScrollOffset+visibleRows {
-		p.ScrollOffset = p.Cursor - visibleRows + 1
-	}
-
-	maxOffset := len(p.Filtered) - visibleRows
-	if maxOffset < 0 {
-		maxOffset = 0
-	}
-	if p.ScrollOffset > maxOffset {
-		p.ScrollOffset = maxOffset
-	}
-	if p.ScrollOffset < 0 {
-		p.ScrollOffset = 0
-	}
+func (p *SDKPane) Move(delta int) {
+	p.Cursor = max(0, min(p.Cursor+delta, len(p.Filtered)-1))
+	rows := p.PageSize()
+	p.ScrollOffset = max(0, p.Cursor-rows+1, min(p.ScrollOffset, p.Cursor, len(p.Filtered)-rows))
 }
 
-// SelectedPackage returns highlighted package
+func (p *SDKPane) PageSize() int {
+	if p.Height >= 13 {
+		return p.Height - 8
+	}
+	return max(1, p.Height-6)
+}
+
 func (p *SDKPane) SelectedPackage() *android.SDKPackage {
-	if len(p.Filtered) == 0 || p.Cursor < 0 || p.Cursor >= len(p.Filtered) {
+	if p.Cursor < 0 || p.Cursor >= len(p.Filtered) {
 		return nil
 	}
 	return &p.Filtered[p.Cursor]
 }
 
-// View renders SDK Manager pane with virtualized scrolling, live filter bar & strict width clipping
-func (p *SDKPane) View() string {
-	boxStyle := styles.InactivePane
+func (p SDKPane) View() string {
+	box := styles.InactivePane
 	if p.IsActive {
-		boxStyle = styles.ActivePane
+		box = styles.ActivePane
 	}
+	return box.Width(p.Width - 2).Height(p.Height - 2).Render(p.controls().View())
+}
 
-	innerWidth := p.Width - 4
-	if innerWidth < 15 {
-		innerWidth = 15
+func (p *SDKPane) Click(x, y int) string {
+	key := p.controls().KeyAt(x-2, y-1)
+	var index int
+	if _, err := fmt.Sscanf(key, "package:%d", &index); err == nil {
+		p.Move(index - p.Cursor)
+		return ""
 	}
+	return key
+}
 
-	var installedCount int
-	for _, pkg := range p.Packages {
-		if pkg.Installed {
-			installedCount++
+func (p SDKPane) controls() Controls {
+	width := p.Width - 4
+	screen := Controls{Width: width}
+	title := "2  Packages"
+	if p.GroupTitle != "" {
+		title += " / " + p.GroupTitle
+	}
+	screen.Line(paneHeading(width, title, fmt.Sprintf("%d shown", len(p.Filtered)), p.IsActive))
+	indicator := func(label string, scope PackageScope) string {
+		if p.Scope == scope {
+			return "*" + label
 		}
+		return label
 	}
+	screen.Buttons(
+		Button{indicator("All", AllPackages), "scope-all"},
+		Button{indicator("Installed", InstalledPackages), "scope-installed"},
+		Button{indicator("Available", AvailablePackages), "scope-available"},
+	)
+	p.FilterInput.TextStyle = styles.TextStyle
+	p.FilterInput.PlaceholderStyle = styles.DescStyle
+	screen.Choice(styles.KeyStyle.Render("/ Search: ")+p.FilterInput.View(), "/")
 
-	totalItems := len(p.Filtered)
-	loadedToShow := min(p.LoadedLimit, totalItems)
-
-	// Compact headers according to width
-	syncIndicator := ""
-	if p.IsSyncing {
-		syncIndicator = styles.DescStyle.Render(" (syncing...)")
+	statusWidth := 11
+	versionWidth := 0
+	if width >= 52 && p.Height >= 13 {
+		versionWidth = 13
 	}
-
-	var header string
-	if innerWidth < 38 {
-		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("📦 [2] SDK"),
-			" ",
-			styles.BadgeSuccess.Render(fmt.Sprintf("%d", installedCount)),
-		)
-	} else if innerWidth < 50 {
-		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("📦 [2] SDK Manager"),
-			" ",
-			styles.BadgeSuccess.Render(fmt.Sprintf("%d Inst", installedCount)),
-			syncIndicator,
-		)
-	} else {
-		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("📦 [2] SDK Manager"),
-			" ",
-			styles.BadgeSuccess.Render(fmt.Sprintf("%d Installed", installedCount)),
-			" ",
-			styles.DescStyle.Render(fmt.Sprintf("[%d/%d]", p.Cursor+1, totalItems)),
-			syncIndicator,
-		)
-	}
-	header = styles.FitLine(header, innerWidth)
-
-	var rows []string
-
-	// Render interactive Search/Filter bar if active or non-empty
-	var filterBar string
-	if p.IsFiltering || p.Filter != "" {
-		p.FilterInput.Width = max(innerWidth-18, 10)
-		filterBar = p.FilterInput.View()
-		if !p.IsFiltering && p.Filter != "" {
-			filterBar = fmt.Sprintf("🔍 Filter: %s %s", styles.SecondaryStyle.Render(p.Filter), styles.DescStyle.Render("[Esc: Clear]"))
-		}
-		filterBar = styles.FitLine(filterBar, innerWidth)
-	}
-
-	if totalItems == 0 {
-		if p.Filter != "" {
-			rows = append(rows,
-				"",
-				styles.MutedItemStyle.Render(fmt.Sprintf("No packages matching \"%s\".", styles.Truncate(p.Filter, 20))),
-				styles.DescStyle.Render("Press [Esc] to clear search."),
-			)
+	nameWidth := width - statusWidth - versionWidth - 2
+	tableRow := func(name, version, status string) string {
+		name = lipgloss.NewStyle().Width(nameWidth).Render(styles.FitLine(name, nameWidth))
+		if versionWidth > 0 {
+			version = lipgloss.NewStyle().Width(versionWidth).Render(styles.FitLine(version, versionWidth))
 		} else {
-			rows = append(rows,
-				"",
-				styles.MutedItemStyle.Render("No SDK packages found."),
-				styles.DescStyle.Render("Press [i] to install."),
-			)
+			version = ""
 		}
-	} else {
-		visibleRows := p.Height - 6
-		if filterBar != "" {
-			visibleRows -= 2
-		}
-		if visibleRows < 1 {
-			visibleRows = 1
-		}
-
-		endIdx := min(p.ScrollOffset+visibleRows, loadedToShow)
-
-		for i := p.ScrollOffset; i < endIdx; i++ {
-			pkg := p.Filtered[i]
-			var icon string
-			if pkg.Installed {
-				icon = styles.BadgeSuccess.Render("✓")
-			} else {
-				icon = styles.DescStyle.Render("○")
-			}
-
-			// Clean, fixed-length category badge
-			var catShort string
-			switch pkg.Category {
-			case android.CategoryPlatform:
-				catShort = "Plat"
-			case android.CategoryBuildTools:
-				catShort = "Build"
-			case android.CategoryPlatformTools:
-				catShort = "Tools"
-			case android.CategorySystemImage:
-				catShort = "Images"
-			case android.CategoryCmdlineTools:
-				catShort = "CLI"
-			case android.CategoryEmulator:
-				catShort = "Emu"
-			default:
-				catShort = "Other"
-			}
-			catBadge := lipgloss.NewStyle().Foreground(styles.ColorCyan).Render(fmt.Sprintf("[%s]", catShort))
-
-			// Calculate safe available width for package path
-			availPathWidth := innerWidth - 16
-			if availPathWidth < 6 {
-				availPathWidth = 6
-			}
-
-			pkgPathClean := strings.ReplaceAll(strings.ReplaceAll(pkg.Path, "\r", ""), "\n", "")
-			pathDisplay := styles.Truncate(pkgPathClean, availPathWidth)
-
-			line := fmt.Sprintf("%s %s %s", icon, catBadge, pathDisplay)
-			line = styles.FitLine(line, innerWidth-2)
-
-			if i == p.Cursor && p.IsActive {
-				rows = append(rows, styles.SelectedItemStyle.Render("▶ "+line))
-			} else {
-				rows = append(rows, styles.ItemStyle.Render("  "+line))
-			}
-		}
-
-		// Scroll indicator if there's more to scroll
-		if loadedToShow < totalItems && len(rows) < visibleRows {
-			rows = append(rows, styles.DescStyle.Render(fmt.Sprintf("  ↓ Scroll for more (%d)...", totalItems-loadedToShow)))
-		}
+		return name + version + status
+	}
+	if p.Height >= 13 {
+		screen.Line(styles.DescStyle.Bold(true).Render("  " + tableRow("Package", "Version", "Status")))
 	}
 
-	// Dynamic hints based on width & search state
-	var hints string
-	if p.IsFiltering {
-		hints = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[Enter]"), styles.DescStyle.Render(" Confirm  "),
-			styles.KeyStyle.Render("[Esc]"), styles.DescStyle.Render(" Clear"),
-		)
-	} else if innerWidth < 45 {
-		hints = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[i]"), styles.DescStyle.Render(" Add "),
-			styles.KeyStyle.Render("[/]"), styles.DescStyle.Render(" Find "),
-			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Del"),
-		)
-	} else {
-		hints = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[i]"), styles.DescStyle.Render(" Install  "),
-			styles.KeyStyle.Render("[/]"), styles.DescStyle.Render(" Filter  "),
-			styles.KeyStyle.Render("[u]"), styles.DescStyle.Render(" Update  "),
-			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Remove"),
-		)
+	end := min(p.ScrollOffset+p.PageSize(), len(p.Filtered))
+	for i := p.ScrollOffset; i < end; i++ {
+		pkg := p.Filtered[i]
+		status := styles.DescStyle.Render("Available")
+		if pkg.Installed {
+			status = styles.BadgeSuccess.Render("Installed")
+		}
+		row := tableRow(styles.Truncate(pkg.Path, nameWidth), styles.Truncate(pkg.Version, versionWidth), status)
+		screen.Choice(paneRow(row, i == p.Cursor && p.IsActive), fmt.Sprintf("package:%d", i))
 	}
-	hints = styles.FitLine(hints, innerWidth)
-
-	// Build inner content
-	var contentElements []string
-	contentElements = append(contentElements, header, "")
-	if filterBar != "" {
-		contentElements = append(contentElements, filterBar, "")
+	if end == 0 {
+		screen.Line(styles.DescStyle.Render("No matching packages."))
 	}
-	contentElements = append(contentElements, strings.Join(rows, "\n"), "", hints)
-
-	content := lipgloss.JoinVertical(lipgloss.Left, contentElements...)
-
-	return boxStyle.
-		Width(p.Width).
-		MaxWidth(p.Width).
-		Height(p.Height).
-		MaxHeight(p.Height).
-		Render(content)
+	footerLines := 1
+	if p.Height >= 13 {
+		footerLines = 2
+	}
+	for len(screen.Lines) < p.Height-2-footerLines {
+		screen.Line("")
+	}
+	detail := fmt.Sprintf("%d packages", len(p.Filtered))
+	count := fmt.Sprintf("%d of %d", min(p.Cursor+1, len(p.Filtered)), len(p.Filtered))
+	if pkg := p.SelectedPackage(); pkg != nil {
+		detail = pkg.Path
+		if pkg.Description != "" {
+			detail += " · " + pkg.Description
+		}
+		if pkg.Version != "" {
+			count += " · Version " + pkg.Version
+		}
+	}
+	if footerLines == 2 {
+		screen.Line(styles.TextStyle.Render(detail))
+	}
+	if p.IsSyncing {
+		count += " · Syncing catalog…"
+	}
+	screen.Line(styles.DescStyle.Render(count))
+	return screen
 }

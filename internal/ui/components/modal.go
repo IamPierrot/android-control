@@ -78,6 +78,7 @@ type ModalState struct {
 
 	Width  int
 	Height int
+	Scroll int
 }
 
 // NewModalState creates an initialized modal state
@@ -348,12 +349,14 @@ func (m *ModalState) OpenOutputLog(title string, initialLog string, isRunning bo
 	m.OutputLog = initialLog
 	m.IsRunning = isRunning
 	m.IsError = isError
+	m.Scroll = 0
 }
 
 // OpenHelp displays keybindings
 func (m *ModalState) OpenHelp() {
 	m.Type = ModalHelp
 	m.Title = "androidctl - Keyboard Shortcuts & Reference"
+	m.Scroll = 0
 }
 
 // OpenCreatePreset opens the dialog for adding a new custom preset
@@ -478,17 +481,7 @@ func (m *ModalState) SelectedAVDParams() (name, image, profile string) {
 	return name, image, profile
 }
 
-// View renders the modal dialog
-func (m *ModalState) View() string {
-	if m.Type == ModalNone {
-		return ""
-	}
-
-	boxWidth := config.ModalDefaultWidth
-	if m.Width-4 < boxWidth && m.Width > 20 {
-		boxWidth = m.Width - 4
-	}
-
+func (m *ModalState) dialogBody(boxWidth int) string {
 	var body string
 
 	switch m.Type {
@@ -510,10 +503,7 @@ func (m *ModalState) View() string {
 		body = m.viewHelp(boxWidth)
 	}
 
-	return styles.ModalBox.
-		Width(boxWidth).
-		MaxWidth(boxWidth).
-		Render(body)
+	return body
 }
 
 func (m *ModalState) viewExportPreset(boxWidth int) string {
@@ -527,11 +517,6 @@ func (m *ModalState) viewExportPreset(boxWidth int) string {
 		"",
 		styles.KeyStyle.Render("▶ Target Export JSON File Path:"),
 		m.ExportPathInput.View(),
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[Enter]"), styles.DescStyle.Render(" Export Presets  •  "),
-			styles.KeyStyle.Render("[Esc]"), styles.DescStyle.Render(" Cancel"),
-		),
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, sections...)
 }
@@ -547,11 +532,6 @@ func (m *ModalState) viewImportPreset(boxWidth int) string {
 		"",
 		styles.KeyStyle.Render("▶ Source JSON File Path:"),
 		m.ImportPathInput.View(),
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[Enter]"), styles.DescStyle.Render(" Import & Save Presets  •  "),
-			styles.KeyStyle.Render("[Esc]"), styles.DescStyle.Render(" Cancel"),
-		),
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, sections...)
 }
@@ -584,31 +564,12 @@ func (m *ModalState) viewCreatePreset(boxWidth int) string {
 		sections = append(sections, lbl, f.View, "")
 	}
 
-	sections = append(sections,
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[Tab/Shift+Tab]"), styles.DescStyle.Render(" Switch Field  •  "),
-			styles.KeyStyle.Render("[Enter]"), styles.DescStyle.Render(" Save Custom Preset  •  "),
-			styles.KeyStyle.Render("[Esc]"), styles.DescStyle.Render(" Cancel"),
-		),
-	)
-
 	return lipgloss.JoinVertical(lipgloss.Left, sections...)
 }
 
 func (m *ModalState) viewInstallSDK(boxWidth int) string {
 	innerWidth := boxWidth - 6
-	categories := []string{"Platforms", "Build Tools", "System Images", "Essentials"}
-	var catHeaders []string
-
-	for i, c := range categories {
-		if i == m.SDKCategoryIndex {
-			catHeaders = append(catHeaders, styles.HeaderStyle.Render(" "+c+" "))
-		} else {
-			catHeaders = append(catHeaders, styles.MutedItemStyle.Render(" "+c+" "))
-		}
-	}
-
-	tabBar := lipgloss.JoinHorizontal(lipgloss.Center, strings.Join(catHeaders, "  "))
+	tabBar := m.sdkCategories(boxWidth - 2).View()
 
 	var optLines []string
 	if m.SDKCategoryIndex < len(m.SDKOptions) {
@@ -624,7 +585,9 @@ func (m *ModalState) viewInstallSDK(boxWidth int) string {
 				"",
 			)
 		} else {
-			for i, opt := range opts {
+			start, end := pageBounds(m.SDKOptionIndex, len(opts), 4)
+			for i := start; i < end; i++ {
+				opt := opts[i]
 				radio := "○"
 				line := fmt.Sprintf("%-46s %s", styles.Truncate(opt.Label, labelWidth), styles.DescStyle.Render(styles.Truncate(opt.Description, descWidth)))
 				if i == m.SDKOptionIndex && m.FocusIndex == 0 {
@@ -653,14 +616,6 @@ func (m *ModalState) viewInstallSDK(boxWidth int) string {
 		"",
 		customHeader,
 		m.CustomInput.View(),
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[←/→]"), styles.DescStyle.Render(" Tabs  •  "),
-			styles.KeyStyle.Render("[↑/↓]"), styles.DescStyle.Render(" Select  •  "),
-			styles.KeyStyle.Render("[Tab]"), styles.DescStyle.Render(" Custom Input  •  "),
-			styles.KeyStyle.Render("[Enter]"), styles.DescStyle.Render(" Install  •  "),
-			styles.KeyStyle.Render("[Esc]"), styles.DescStyle.Render(" Cancel"),
-		),
 	)
 }
 
@@ -683,7 +638,9 @@ func (m *ModalState) viewCreateAVD(boxWidth int) string {
 	var devLines []string
 	devLabelWidth := 26
 	devDescWidth := max(innerWidth-devLabelWidth-8, 15)
-	for i, d := range m.DeviceOptions {
+	deviceStart, deviceEnd := pageBounds(m.DeviceIndex, len(m.DeviceOptions), 3)
+	for i := deviceStart; i < deviceEnd; i++ {
+		d := m.DeviceOptions[i]
 		radio := "○"
 		line := fmt.Sprintf("%-26s %s", styles.Truncate(d.Label, devLabelWidth), styles.DescStyle.Render(styles.Truncate(d.Description, devDescWidth)))
 		if i == m.DeviceIndex {
@@ -705,7 +662,9 @@ func (m *ModalState) viewCreateAVD(boxWidth int) string {
 	var imgLines []string
 	imgLabelWidth := 48
 	imgDescWidth := max(innerWidth-imgLabelWidth-8, 15)
-	for i, img := range m.ImageOptions {
+	imageStart, imageEnd := pageBounds(m.ImageIndex, len(m.ImageOptions), 3)
+	for i := imageStart; i < imageEnd; i++ {
+		img := m.ImageOptions[i]
 		radio := "○"
 		line := fmt.Sprintf("%-48s %s", styles.Truncate(img.Label, imgLabelWidth), styles.DescStyle.Render(styles.Truncate(img.Description, imgDescWidth)))
 		if i == m.ImageIndex {
@@ -718,9 +677,6 @@ func (m *ModalState) viewCreateAVD(boxWidth int) string {
 		}
 	}
 
-	devLimit := min(len(devLines), 4)
-	imgLimit := min(len(imgLines), 4)
-
 	return lipgloss.JoinVertical(lipgloss.Left,
 		styles.TitleStyle.Render(m.Title),
 		styles.SubtitleStyle.Render("Configure your new Android Virtual Device:"),
@@ -729,47 +685,27 @@ func (m *ModalState) viewCreateAVD(boxWidth int) string {
 		m.AVDNameInput.View(),
 		"",
 		devLabel,
-		strings.Join(devLines[:devLimit], "\n"),
+		strings.Join(devLines, "\n"),
 		"",
 		imgLabel,
-		strings.Join(imgLines[:imgLimit], "\n"),
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[Tab/Shift+Tab]"), styles.DescStyle.Render(" Switch Field  •  "),
-			styles.KeyStyle.Render("[↑/↓]"), styles.DescStyle.Render(" Choose Option  •  "),
-			styles.KeyStyle.Render("[Enter]"), styles.DescStyle.Render(" Create with avdmanager  •  "),
-			styles.KeyStyle.Render("[Esc]"), styles.DescStyle.Render(" Cancel"),
-		),
+		strings.Join(imgLines, "\n"),
 	)
 }
 
 func (m *ModalState) viewConfirm(boxWidth int) string {
-	btnYes := " [ Yes, Proceed ] "
-	btnNo := " [ Cancel ] "
-
-	if m.ConfirmButtonIndex == 0 {
-		btnYes = styles.BadgeDanger.Render(" Yes, Proceed ")
-		btnNo = styles.ItemStyle.Render(" Cancel ")
-	} else {
-		btnYes = styles.ItemStyle.Render(" Yes, Proceed ")
-		btnNo = styles.SelectedItemStyle.Render(" Cancel ")
-	}
-
 	return lipgloss.JoinVertical(lipgloss.Left,
 		styles.BadgeDanger.Render(" "+m.Title+" "),
 		"",
-		styles.TextStyle.Render(m.Message),
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Center, btnYes, "   ", btnNo),
-		"",
-		styles.DescStyle.Render("Use [←/→] to choose, [Enter] to confirm, [Esc] to cancel."),
+		lipgloss.NewStyle().Width(boxWidth-2).Render(m.Message),
 	)
 }
 
 func (m *ModalState) viewOutputLog(boxWidth int) string {
 	status := ""
 	if m.IsRunning {
-		status = " " + m.Spinner.View() + " " + styles.DescStyle.Render("Executing command...")
+		spinner := m.Spinner
+		spinner.Style = lipgloss.NewStyle().Foreground(styles.ColorSecondary)
+		status = " " + spinner.View() + " " + styles.DescStyle.Render("Executing command...")
 	} else if m.IsError {
 		status = " " + styles.BadgeDanger.Render(" Error ")
 	} else {
@@ -791,16 +727,11 @@ func (m *ModalState) viewOutputLog(boxWidth int) string {
 		}
 	}
 
-	if len(processedLines) > 10 {
-		processedLines = processedLines[len(processedLines)-10:]
-	}
-
 	if len(processedLines) == 0 {
 		processedLines = append(processedLines, styles.DescStyle.Render("Operation finished with no output messages."))
 	}
 
 	logBoxStyle := lipgloss.NewStyle().
-		Background(styles.ColorHighlight).
 		Foreground(styles.ColorText).
 		Padding(1, 2).
 		Width(logWidth).
@@ -821,10 +752,6 @@ func (m *ModalState) viewOutputLog(boxWidth int) string {
 		lipgloss.JoinHorizontal(lipgloss.Center, titleRender, status),
 		"",
 		logBox,
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[Enter / Esc]"), styles.DescStyle.Render(" Close Log"),
-		),
 	)
 }
 
@@ -838,11 +765,15 @@ func (m *ModalState) viewHelp(boxWidth int) string {
 		"  • "+styles.KeyStyle.Render("2")+" : Jump to [2] SDK Manager (android cli)",
 		"  • "+styles.KeyStyle.Render("3")+" : Jump to [3] Virtual Devices & Emulators",
 		"  • "+styles.KeyStyle.Render("4")+" : Jump to [4] Recommended Presets & Quick Install",
-		"  • "+styles.KeyStyle.Render("↑ / ↓")+" : Navigate items (with auto lazy-loading in SDK)",
+		"  • "+styles.KeyStyle.Render("↑ / ↓")+" : Navigate items; mouse wheel scrolls",
 		"  • "+styles.KeyStyle.Render("PgUp / PgDn")+" : Fast scroll",
 		"",
 		"Actions:",
 		"  • "+styles.KeyStyle.Render("/")+" or "+styles.KeyStyle.Render("f")+" : Filter / Live Search SDK Packages",
+		"  • "+styles.KeyStyle.Render("a")+" : Cycle All, Installed and Available packages",
+		"  • "+styles.KeyStyle.Render("b")+" : Browse or enter a custom SDK package",
+		"  • "+styles.KeyStyle.Render("p")+" : View packages for the selected device or preset",
+		"  • "+styles.KeyStyle.Render("v")+" : Create a device from an image or view a preset's device",
 		"  • "+styles.KeyStyle.Render("s")+" : Start Emulator / Launch AVD (in Pane [3])",
 		"  • "+styles.KeyStyle.Render("k")+" : Stop / Kill Running Emulator (in Pane [3])",
 		"  • "+styles.KeyStyle.Render("c")+" : Create New AVD (avdmanager wizard in Pane [3])",
@@ -850,10 +781,8 @@ func (m *ModalState) viewHelp(boxWidth int) string {
 		"  • "+styles.KeyStyle.Render("i")+" or "+styles.KeyStyle.Render("Enter")+" : Install Selected SDK Package (Pane [2]) or Recommended Preset (Pane [4])",
 		"  • "+styles.KeyStyle.Render("u")+" : Update Selected SDK Package",
 		"  • "+styles.KeyStyle.Render("r")+" : Refresh All Data from Android CLI",
+		"  • "+styles.KeyStyle.Render("Ctrl+P")+" : Open the searchable command palette",
+		"  • "+styles.KeyStyle.Render("t")+" : Choose a theme or use the terminal background",
 		"  • "+styles.KeyStyle.Render("q")+" : Quit androidctl",
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[Enter / Esc]"), styles.DescStyle.Render(" Close Help"),
-		),
 	)
 }

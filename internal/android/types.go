@@ -55,16 +55,17 @@ type SDKPackage struct {
 
 // AVDInfo represents an Android Virtual Device (emulator image)
 type AVDInfo struct {
-	Name       string `json:"name"`        // AVD Name (e.g. "Pixel_7_API_34")
-	Device     string `json:"device"`      // "pixel_7"
-	Target     string `json:"target"`      // "Android 14.0 (Google APIs)"
-	BasedOn    string `json:"based_on"`    // "Android 14.0 (API level 34)"
-	TagABI     string `json:"tag_abi"`     // "google_apis/x86_64" or "google_apis/arm64-v8a"
-	Path       string `json:"path"`        // Absolute path to .avd folder
-	Skin       string `json:"skin"`        // "1080x2400"
-	SdCard     string `json:"sd_card"`     // "512M"
-	IsRunning  bool   `json:"is_running"`  // true if active in emulator process
-	SerialPort string `json:"serial_port"` // "emulator-5554" if running
+	Name        string `json:"name"`                   // AVD Name (e.g. "Pixel_7_API_34")
+	Device      string `json:"device"`                 // "pixel_7"
+	Target      string `json:"target"`                 // "Android 14.0 (Google APIs)"
+	BasedOn     string `json:"based_on"`               // "Android 14.0 (API level 34)"
+	TagABI      string `json:"tag_abi"`                // "google_apis/x86_64" or "google_apis/arm64-v8a"
+	SystemImage string `json:"system_image,omitempty"` // SDK package ID from config.ini
+	Path        string `json:"path"`                   // Absolute path to .avd folder
+	Skin        string `json:"skin"`                   // "1080x2400"
+	SdCard      string `json:"sd_card"`                // "512M"
+	IsRunning   bool   `json:"is_running"`             // true if active in emulator process
+	SerialPort  string `json:"serial_port"`            // "emulator-5554" if running
 }
 
 // EmulatorInstance represents a running emulator process

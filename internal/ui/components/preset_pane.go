@@ -80,6 +80,24 @@ func (p *PresetPane) CountInstalled(preset config.PresetProfile) (installed int,
 	return installed, total
 }
 
+func (p *PresetPane) visiblePresets() (start, end int) {
+	limit := p.Height - 3
+	if p.Height >= 10 {
+		limit -= 2
+	}
+	if p.Height >= 14 {
+		limit--
+	}
+	return pageBounds(p.Cursor, len(p.Presets), limit)
+}
+
+func (p *PresetPane) SelectRow(y int) {
+	start, end := p.visiblePresets()
+	if index := start + y - 2; y >= 2 && index < end {
+		p.Cursor = index
+	}
+}
+
 // View renders the Recommended Presets quadrant
 func (p *PresetPane) View() string {
 	boxStyle := styles.InactivePane
@@ -87,131 +105,45 @@ func (p *PresetPane) View() string {
 		boxStyle = styles.ActivePane
 	}
 
-	innerWidth := max(p.Width-4, 15)
+	innerWidth := p.Width - 4
+	heading := paneHeading(innerWidth, "4  Presets", fmt.Sprintf("%d stacks", len(p.Presets)), p.IsActive)
+	rows := []string{heading}
 
-	var header string
-	if innerWidth < 40 {
-		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("⚡ [4] Presets"),
-			" ",
-			styles.BadgeSuccess.Render(fmt.Sprintf("%d", len(p.Presets))),
-		)
-	} else if innerWidth < 55 {
-		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("⚡ [4] Development Presets"),
-			" ",
-			styles.BadgeSuccess.Render(fmt.Sprintf("%d Stacks", len(p.Presets))),
-		)
-	} else {
-		header = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.TitleStyle.Render("⚡ [4] Development Presets & Quick Install"),
-			"  ",
-			styles.BadgeSuccess.Render(fmt.Sprintf("%d Presets Ready", len(p.Presets))),
-		)
-	}
-
-	var rows []string
-
-	for i, preset := range p.Presets {
-		radio := "○"
-		if i == p.Cursor {
-			radio = "●"
-		}
-
+	start, end := p.visiblePresets()
+	for i := start; i < end; i++ {
+		preset := p.Presets[i]
 		instCount, totCount := p.CountInstalled(preset)
-		var statusBadge string
+		progress := styles.DescStyle.Render(fmt.Sprintf("%d/%d", instCount, totCount))
 		if instCount == totCount && totCount > 0 {
-			statusBadge = lipgloss.NewStyle().Foreground(styles.ColorSuccess).Render("✓ Ready")
-		} else {
-			statusBadge = lipgloss.NewStyle().Foreground(styles.ColorSecondary).Render(fmt.Sprintf("%d/%d", instCount, totCount))
+			progress = styles.BadgeSuccess.Render("Ready")
 		}
 
-		titleLen := 18
-		if innerWidth < 45 {
-			titleLen = 12
-		}
-		title := styles.Truncate(preset.Title, titleLen)
-
-		availTagLen := innerWidth - titleLen - 14
-		if availTagLen < 4 {
-			availTagLen = 4
-		}
-		tag := styles.Truncate(preset.Tag, availTagLen)
+		nameWidth := innerWidth - 10
+		title := preset.Title
 		if preset.IsCustom {
-			tag = styles.Truncate("[Custom] "+preset.Tag, availTagLen)
+			title = "* " + title
 		}
+		if innerWidth >= 56 && preset.Tag != "" {
+			title = styles.Truncate(title, nameWidth/2) + "  " + styles.DescStyle.Render(preset.Tag)
+		}
+		title = lipgloss.NewStyle().Width(nameWidth).Render(styles.FitLine(title, nameWidth))
+		rows = append(rows, paneRow(title+"  "+progress, i == p.Cursor && p.IsActive))
+	}
 
-		line := fmt.Sprintf("%s %-18s %-6s %s", radio, title, statusBadge, styles.DescStyle.Render(tag))
-		line = styles.FitLine(line, innerWidth-2)
-
-		if i == p.Cursor && p.IsActive {
-			rows = append(rows, styles.SelectedItemStyle.Render("▶ "+line))
-		} else {
-			rows = append(rows, styles.ItemStyle.Render("  "+line))
+	if selected := p.SelectedPreset(); selected != nil && p.Height >= 10 {
+		rows = append(rows,
+			styles.FitLine(styles.DescStyle.Render(selected.Description), innerWidth),
+			styles.FitLine(styles.DescStyle.Render("Device: "+selected.AVDName), innerWidth),
+		)
+		if p.Height >= 14 {
+			rows = append(rows, styles.FitLine(styles.DescStyle.Render(config.GetCustomPresetsFilePath()), innerWidth))
 		}
 	}
-
-	// Details box for currently selected preset
-	selected := p.SelectedPreset()
-	var detailRows []string
-	if selected != nil && p.Height > 10 {
-		instCount, totCount := p.CountInstalled(*selected)
-		statusDesc := fmt.Sprintf("%d of %d SDK packages installed", instCount, totCount)
-		if instCount == totCount && totCount > 0 {
-			statusDesc = "✓ All SDK packages installed & ready"
-		}
-
-		storagePath := config.GetCustomPresetsFilePath()
-		detailRows = append(detailRows,
-			"",
-			styles.DescStyle.Render(styles.Truncate("ℹ "+selected.Description, innerWidth-2)),
-			lipgloss.JoinHorizontal(lipgloss.Left,
-				styles.KeyStyle.Render("AVD: "), styles.DescStyle.Render(selected.AVDName),
-				" • ",
-				styles.KeyStyle.Render("Status: "), styles.DescStyle.Render(statusDesc),
-			),
-			styles.DescStyle.Render(styles.Truncate("📁 File: "+storagePath, innerWidth-2)),
-		)
-	}
-
-	var hints string
-	if innerWidth < 45 {
-		hints = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[i]"), styles.DescStyle.Render(" Run "),
-			styles.KeyStyle.Render("[+]"), styles.DescStyle.Render(" New "),
-			styles.KeyStyle.Render("[e]"), styles.DescStyle.Render(" Exp "),
-			styles.KeyStyle.Render("[m]"), styles.DescStyle.Render(" Imp"),
-		)
-	} else {
-		hints = lipgloss.JoinHorizontal(lipgloss.Left,
-			styles.KeyStyle.Render("[i/Enter]"), styles.DescStyle.Render(" Install  "),
-			styles.KeyStyle.Render("[+]"), styles.DescStyle.Render(" New  "),
-			styles.KeyStyle.Render("[e]"), styles.DescStyle.Render(" Export  "),
-			styles.KeyStyle.Render("[m]"), styles.DescStyle.Render(" Import  "),
-			styles.KeyStyle.Render("[d]"), styles.DescStyle.Render(" Delete"),
-		)
-	}
-	hints = styles.FitLine(hints, innerWidth)
-	header = styles.FitLine(header, innerWidth)
-
-	allLines := append(rows, detailRows...)
-	maxLines := max(p.Height-6, 1)
-	if len(allLines) > maxLines {
-		allLines = allLines[:maxLines]
-	}
-
-	content := lipgloss.JoinVertical(lipgloss.Left,
-		header,
-		"",
-		strings.Join(allLines, "\n"),
-		"",
-		hints,
-	)
 
 	return boxStyle.
-		Width(p.Width).
+		Width(p.Width - 2).
 		MaxWidth(p.Width).
-		Height(p.Height).
+		Height(p.Height - 2).
 		MaxHeight(p.Height).
-		Render(content)
+		Render(strings.Join(rows, "\n"))
 }
