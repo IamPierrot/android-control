@@ -17,11 +17,11 @@ jobs:
         include:
           - goos: linux
             goarch: amd64
-            suffix: linux-amd64
+            suffix: linux-amd64.run
 
           - goos: linux
             goarch: arm64
-            suffix: linux-arm64
+            suffix: linux-arm64.run
 
           - goos: windows
             goarch: amd64
